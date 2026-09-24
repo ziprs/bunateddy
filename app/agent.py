@@ -1,4 +1,5 @@
 import operator
+import os
 from typing import Annotated, TypedDict
 
 from langgraph.graph import END, StateGraph
@@ -7,8 +8,15 @@ from app.tools.rag_tool import RAG_TOOL_SCHEMA, rag_search
 from app.tools.sql_tool import SQL_TOOL_SCHEMA, query_data_operasional
 
 
+MAX_TOOL_ROUNDS = int(os.environ.get("MAX_TOOL_ROUNDS", "3"))
+
+
 class AgentState(TypedDict):
     messages: Annotated[list[dict], operator.add]
+
+
+def _count_tool_rounds(messages: list[dict]) -> int:
+    return sum(1 for m in messages if m.get("role") == "tool")
 
 
 def build_agent(
@@ -56,19 +64,36 @@ def build_agent(
             tool_messages.append({"role": "tool", "content": result, "tool_call_id": call.get("id"), "name": name})
         return {"messages": tool_messages}
 
+    def force_answer(state: AgentState) -> dict:
+        generation = trace.generation(
+            name="agent_force_answer", model=model_name, input=state["messages"]
+        ) if trace else None
+
+        response_message = ollama_client.chat(state["messages"])  # tanpa parameter tools
+
+        if generation:
+            generation.end(output=response_message)
+        return {"messages": [response_message]}
+
     def should_continue(state: AgentState) -> str:
         last_message = state["messages"][-1]
         if last_message.get("tool_calls"):
+            if _count_tool_rounds(state["messages"]) >= MAX_TOOL_ROUNDS:
+                return "force_answer"
             return "call_tool"
         return END
 
     graph = StateGraph(AgentState)
     graph.add_node("call_model", call_model)
     graph.add_node("call_tool", call_tool)
+    graph.add_node("force_answer", force_answer)
     graph.set_entry_point("call_model")
     graph.add_conditional_edges(
-        "call_model", should_continue, {"call_tool": "call_tool", END: END}
+        "call_model",
+        should_continue,
+        {"call_tool": "call_tool", "force_answer": "force_answer", END: END},
     )
     graph.add_edge("call_tool", "call_model")
+    graph.add_edge("force_answer", END)
 
     return graph.compile()

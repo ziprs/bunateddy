@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <title>BUNTED — Chat</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+    <div class="container">
+        <h1>BUNTED — Buna Teddy Assistant</h1>
+        <nav><a href="/">Chat</a> | <a href="/upload">Knowledge Base</a></nav>
+        <div class="chat-meta">
+            <span id="message-count">0 pesan</span>
+            <span id="windowing-note" hidden>— windowing aktif, hanya 10 pesan terakhir dikirim ke BUNTED</span>
+            <button id="reset-btn" type="button">Mulai percakapan baru</button>
+        </div>
+        <div id="history"></div>
+        <form id="chat-form">
+            <input type="text" id="message" placeholder="Tanya BUNTED seputar SOP..." required>
+            <button type="submit">Kirim</button>
+        </form>
+        <label class="rag-toggle">
+            <input type="checkbox" id="useRagToggle" checked>
+            Pakai RAG (cari dari dokumen)
+        </label>
+    </div>
+    <script>
+        const form = document.getElementById("chat-form");
+        const history = document.getElementById("history");
+        const input = document.getElementById("message");
+        const submitBtn = form.querySelector("button[type=submit]");
+
+        let conversation = [];
+
+        function escapeHtml(text) {
+            const div = document.createElement("div");
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
+        function updateMeta() {
+            document.getElementById("message-count").textContent = `${conversation.length} pesan`;
+            document.getElementById("windowing-note").hidden = conversation.length <= 8;
+        }
+
+        form.addEventListener("submit", async (e) => {
+            e.preventDefault();
+            const message = input.value;
+            input.value = "";
+
+            conversation.push({ role: "user", content: message });
+            history.innerHTML += `<p class="user"><b>Anda:</b> ${escapeHtml(message)}</p>`;
+            const replyEl = document.createElement("p");
+            replyEl.className = "bunted";
+            replyEl.innerHTML = `<b>BUNTED:</b> <span class="typing">sedang mengetik<i></i><i></i><i></i></span>`;
+            history.appendChild(replyEl);
+            history.scrollTop = history.scrollHeight;
+
+            // Kunci input selama menunggu balasan, cegah kirim ganda.
+            submitBtn.disabled = true;
+            input.disabled = true;
+
+            const useRag = document.getElementById("useRagToggle").checked;
+
+            try {
+                const response = await fetch("/chat/stream", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ messages: conversation, use_rag: useRag }),
+                });
+
+                const reader = response.body.getReader();
+                const decoder = new TextDecoder();
+                let fullReply = "";
+
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+                    // Token pertama otomatis menimpa indikator "sedang mengetik".
+                    fullReply += decoder.decode(value, { stream: true });
+                    replyEl.innerHTML = `<b>BUNTED:</b> ${escapeHtml(fullReply)}`;
+                    history.scrollTop = history.scrollHeight;
+                }
+
+                conversation.push({ role: "assistant", content: fullReply });
+                updateMeta();
+            } catch (err) {
+                replyEl.innerHTML = `<b>BUNTED:</b> <span class="error">Gagal memuat balasan: ${escapeHtml(err.message)}</span>`;
+            } finally {
+                submitBtn.disabled = false;
+                input.disabled = false;
+                input.focus();
+            }
+        });
+
+        document.getElementById("reset-btn").addEventListener("click", () => {
+            if (!confirm("Mulai percakapan baru? Riwayat saat ini akan hilang.")) return;
+            conversation = [];
+            history.innerHTML = "";
+            updateMeta();
+        });
+    </script>
+</body>
+</html>

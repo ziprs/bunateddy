@@ -1,0 +1,107 @@
+/* app/static/style.css */
+body {
+    font-family: system-ui, sans-serif;
+    max-width: 640px;
+    margin: 40px auto;
+    padding: 0 20px;
+    color: #1a1a1a;
+}
+
+nav {
+    margin-bottom: 20px;
+}
+
+nav a {
+    margin-right: 12px;
+}
+
+#history {
+    border: 1px solid #ddd;
+    border-radius: 8px;
+    padding: 16px;
+    height: 320px;
+    overflow-y: auto;
+    margin-bottom: 12px;
+}
+
+.user {
+    color: #1a1a1a;
+}
+
+.bunted {
+    color: #1e3a5f;
+}
+
+#chat-form {
+    display: flex;
+    gap: 8px;
+}
+
+#message {
+    flex: 1;
+    padding: 8px;
+}
+
+.chat-meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+    font-size: 14px;
+    color: #555;
+}
+
+#reset-btn {
+    margin-left: auto;
+}
+
+button:disabled {
+    background: #9ca3af;
+    cursor: not-allowed;
+}
+
+.typing {
+    color: #6b7280;
+    font-style: italic;
+}
+
+.typing i {
+    display: inline-block;
+    width: 5px;
+    height: 5px;
+    margin-left: 3px;
+    border-radius: 50%;
+    background: currentColor;
+    animation: typing-blink 1.2s infinite both;
+}
+
+.typing i:nth-child(2) { animation-delay: 0.2s; }
+.typing i:nth-child(3) { animation-delay: 0.4s; }
+
+@keyframes typing-blink {
+    0%, 80%, 100% { opacity: 0.2; }
+    40% { opacity: 1; }
+}
+
+.error {
+    color: #b91c1c;
+}
+
+.success {
+    background: #e7f5e9;
+    padding: 10px;
+    border-radius: 6px;
+}
+
+.hint {
+    color: #666;
+    font-size: 0.9em;
+}
+
+.doc-list {
+    padding-left: 20px;
+}
+
+.doc-list li {
+    margin-bottom: 4px;
+}

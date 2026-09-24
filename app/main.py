@@ -163,7 +163,9 @@ def chat_stream(request: ChatStreamRequest) -> StreamingResponse:
         except httpx.HTTPError as exc:
             results = []
             retrieval_span.end(level="ERROR", status_message=f"retrieval_failed: {exc}")
-            trace.update(output={"error": f"retrieval_failed: {exc}"}, level="ERROR")
+            # Trace v2 tidak punya field level dan output-nya nanti ditimpa reply di
+            # traced_chat_stream(); tag inilah yang membuat trace gagal bisa difilter di UI.
+            trace.update(output={"error": f"retrieval_failed: {exc}"}, tags=["retrieval_error"])
     else:
         results = []
 

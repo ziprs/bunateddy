@@ -5,9 +5,11 @@ import httpx
 
 
 class OllamaClient:
-    def __init__(self, base_url: str, model: str):
+    def __init__(self, base_url: str, model: str, temperature: float | None = None):
         self.base_url = base_url
         self.model = model
+        # None = pakai default model di Ollama (0.8 untuk llama3.2)
+        self.options = {} if temperature is None else {"temperature": temperature}
 
     def generate(self, system_prompt: str, user_message: str) -> str:
         with httpx.Client() as client:
@@ -29,7 +31,12 @@ class OllamaClient:
             with client.stream(
                 "POST",
                 f"{self.base_url}/api/chat",
-                json={"model": self.model, "messages": messages, "stream": True},
+                json={
+                    "model": self.model,
+                    "messages": messages,
+                    "stream": True,
+                    "options": self.options,
+                },
                 timeout=60.0,
             ) as response:
                 response.raise_for_status()

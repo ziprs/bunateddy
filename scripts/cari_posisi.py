@@ -28,6 +28,8 @@ from app.vector_store import VectorStore
 OPENSEARCH_BASE_URL = os.environ.get("OPENSEARCH_BASE_URL", "http://opensearch:9200")
 OLLAMA_BASE_URL = os.environ.get("OLLAMA_BASE_URL", "http://ollama:11434")
 INDEX_NAME = "teddy-docs"
+# Sama dengan app/main.py: model reranker diatur lewat env di docker-compose.yml
+RERANK_MODEL = os.environ.get("RERANK_MODEL", "cross-encoder/ms-marco-MiniLM-L-6-v2")
 
 # Jumlah chunk yang benar-benar dikirim ke model oleh /chat/stream (app/main.py).
 # Tiga kolom pertama = use_reranking=false; "Hyb+Rerank" = default /chat/stream.
@@ -73,7 +75,7 @@ def main() -> None:
         "BM25": store.search_bm25(query, top_k=total),
         "Hybrid": hybrid,
         # Sama seperti /chat/stream: 20 kandidat hybrid disortir ulang cross-encoder
-        "Hyb+Rerank": Reranker().rerank(query, hybrid, top_k=CANDIDATE_POOL),
+        "Hyb+Rerank": Reranker(RERANK_MODEL).rerank(query, hybrid, top_k=CANDIDATE_POOL),
     }
     cocok = set()
     if potongan:
@@ -117,7 +119,9 @@ def main() -> None:
         parts = []
         for mode, daftar in hasil.items():
             pos = next((i for i, r in enumerate(daftar) if r["_id"] == doc_id), None)
-            if pos is None:
+            if pos is None and mode == "BM25":
+                parts.append("BM25 tidak ada kata yang cocok")
+            elif pos is None:
                 parts.append(f"{mode} di luar {CANDIDATE_POOL} kandidat")
             else:
                 ok = "DIKIRIM" if pos < SENT_TO_MODEL[mode] else "tidak dikirim"

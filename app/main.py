@@ -28,6 +28,9 @@ OLLAMA_BASE_URL = os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434")
 ollama_client = OllamaClient(
     base_url=OLLAMA_BASE_URL,
     model=os.environ.get("OLLAMA_MODEL", "llama3.2:3b"),
+    temperature=(
+        float(os.environ["OLLAMA_TEMPERATURE"]) if os.environ.get("OLLAMA_TEMPERATURE") else None
+    ),
 )
 
 KNOWLEDGE_BASE_PATH = os.environ.get("KNOWLEDGE_BASE_PATH", "/app/knowledge-base")
@@ -35,7 +38,8 @@ OPENSEARCH_BASE_URL = os.environ.get("OPENSEARCH_BASE_URL", "http://localhost:92
 vector_store = VectorStore(base_url=OPENSEARCH_BASE_URL, index_name="teddy-docs")
 
 RERANK_ENABLED = os.environ.get("RERANK_ENABLED", "true").lower() == "true"
-reranker = Reranker() if RERANK_ENABLED else None
+RERANK_MODEL = os.environ.get("RERANK_MODEL", "cross-encoder/ms-marco-MiniLM-L-6-v2")
+reranker = Reranker(RERANK_MODEL) if RERANK_ENABLED else None
 
 SUPPORTED_EXTENSIONS = (".md", ".txt", ".pdf")
 

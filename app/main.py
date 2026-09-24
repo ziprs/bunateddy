@@ -6,6 +6,7 @@ from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from langfuse import Langfuse
 from pydantic import BaseModel
 
 from app.embeddings import embed_text
@@ -41,6 +42,12 @@ RERANK_ENABLED = os.environ.get("RERANK_ENABLED", "true").lower() == "true"
 RERANK_MODEL = os.environ.get("RERANK_MODEL", "cross-encoder/ms-marco-MiniLM-L-6-v2")
 reranker = Reranker(RERANK_MODEL) if RERANK_ENABLED else None
 
+langfuse_client = Langfuse(
+    public_key=os.environ.get("LANGFUSE_PUBLIC_KEY"),
+    secret_key=os.environ.get("LANGFUSE_SECRET_KEY"),
+    host=os.environ.get("LANGFUSE_HOST", "http://localhost:3000"),
+)
+
 SUPPORTED_EXTENSIONS = (".md", ".txt", ".pdf")
 
 
@@ -73,6 +80,24 @@ def health_check():
     return {"status": "ok"}
 
 
+def traced_chat_stream(trace, ollama_messages: list[dict]):
+    generation = trace.generation(
+        name="llm_generate_stream",
+        model=os.environ.get("OLLAMA_MODEL", "llama3.2:3b"),
+        model_parameters=ollama_client.options,
+        input=ollama_messages,
+    )
+    accumulated = ""
+    try:
+        for token in ollama_client.chat_stream(ollama_messages):
+            accumulated += token
+            yield token
+    finally:
+        generation.end(output=accumulated)
+        trace.update(output={"reply": accumulated})
+        langfuse_client.flush()
+
+
 @app.post("/chat/stream")
 def chat_stream(request: ChatStreamRequest) -> StreamingResponse:
     if not request.messages or request.messages[-1].role != "user":
@@ -84,7 +109,22 @@ def chat_stream(request: ChatStreamRequest) -> StreamingResponse:
     recent = request.messages[-HISTORY_WINDOW:]
     last_user_message = recent[-1].content
 
+    trace = langfuse_client.trace(
+        name="chat_stream",
+        input={"message": last_user_message},
+        metadata={
+            "use_rag": request.use_rag,
+            "search_method": request.search_method,
+            "use_reranking": request.use_reranking,
+            "rerank_model": RERANK_MODEL if reranker is not None else None,
+        },
+    )
+
     if request.use_rag:
+        retrieval_span = trace.span(
+            name="retrieval",
+            input={"query": last_user_message, "method": request.search_method},
+        )
         try:
             do_rerank = request.use_reranking and reranker is not None
             pool_size = 20 if do_rerank else (3 if request.search_method == "hybrid" else 6)
@@ -101,10 +141,29 @@ def chat_stream(request: ChatStreamRequest) -> StreamingResponse:
             else:
                 query_embedding = embed_text(last_user_message, base_url=OLLAMA_BASE_URL)
                 candidates = vector_store.search(query_embedding, top_k=pool_size)
+            retrieval_span.end(
+                output={
+                    "candidate_count": len(candidates),
+                    "candidate_ids": [c["_id"] for c in candidates],
+                }
+            )
 
-            results = reranker.rerank(last_user_message, candidates, top_k=3) if do_rerank else candidates
-        except httpx.HTTPError:
+            if do_rerank:
+                rerank_span = trace.span(name="rerank", input={"candidate_count": len(candidates)})
+                results = reranker.rerank(last_user_message, candidates, top_k=3)
+                rerank_span.end(
+                    output={
+                        "top_chunks": [r["text"][:100] for r in results],
+                        "top_ids": [r["_id"] for r in results],
+                        "rerank_scores": [round(r["rerank_score"], 3) for r in results],
+                    }
+                )
+            else:
+                results = candidates
+        except httpx.HTTPError as exc:
             results = []
+            retrieval_span.end(level="ERROR", status_message=f"retrieval_failed: {exc}")
+            trace.update(output={"error": f"retrieval_failed: {exc}"}, level="ERROR")
     else:
         results = []
 
@@ -126,7 +185,7 @@ def chat_stream(request: ChatStreamRequest) -> StreamingResponse:
     ollama_messages.append({"role": "user", "content": grounded_content})
 
     return StreamingResponse(
-        ollama_client.chat_stream(ollama_messages), media_type="text/plain"
+        traced_chat_stream(trace, ollama_messages), media_type="text/plain"
     )
 
 

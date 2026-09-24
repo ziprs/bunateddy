@@ -73,3 +73,24 @@ class VectorStore:
                 for hit in hits
             ]
 
+    def search_bm25(self, query_text: str, top_k: int = 10) -> list[dict]:
+        with httpx.Client() as client:
+            response = client.post(
+                f"{self.base_url}/{self.index_name}/_search",
+                json={
+                    "size": top_k,
+                    "query": {"match": {"text": query_text}},
+                },
+                timeout=30.0,
+            )
+            response.raise_for_status()
+            hits = response.json()["hits"]["hits"]
+            return [
+                {
+                    "_id": hit["_id"],
+                    "text": hit["_source"]["text"],
+                    "score": hit["_score"],
+                    "metadata": hit["_source"]["metadata"],
+                }
+                for hit in hits
+            ]

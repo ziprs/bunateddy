@@ -1,4 +1,5 @@
 import os
+from typing import Literal
 
 import httpx
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
@@ -52,6 +53,7 @@ class ChatMessage(BaseModel):
 class ChatStreamRequest(BaseModel):
     messages: list[ChatMessage]
     use_rag: bool = True
+    search_method: Literal["vector", "bm25"] = "vector"
 
 
 HISTORY_WINDOW = 10
@@ -75,8 +77,11 @@ def chat_stream(request: ChatStreamRequest) -> StreamingResponse:
 
     if request.use_rag:
         try:
-            query_embedding = embed_text(last_user_message, base_url=OLLAMA_BASE_URL)
-            results = vector_store.search(query_embedding, top_k=6)
+            if request.search_method == "bm25":
+                results = vector_store.search_bm25(last_user_message, top_k=6)
+            else:
+                query_embedding = embed_text(last_user_message, base_url=OLLAMA_BASE_URL)
+                results = vector_store.search(query_embedding, top_k=6)
         except httpx.HTTPError:
             results = []
     else:

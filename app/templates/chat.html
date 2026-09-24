@@ -23,6 +23,11 @@
             <input type="checkbox" id="useRagToggle" checked>
             Pakai RAG (cari dari dokumen)
         </label>
+        <fieldset class="search-method-select">
+            <legend>Metode pencarian:</legend>
+            <label><input type="checkbox" id="bm25Toggle"> BM25 (kata kunci)</label>
+            <label><input type="checkbox" id="vectorToggle" checked> Vector (makna)</label>
+        </fieldset>
     </div>
     <script>
         const form = document.getElementById("chat-form");
@@ -61,12 +66,17 @@
             input.disabled = true;
 
             const useRag = document.getElementById("useRagToggle").checked;
+            const bm25On = document.getElementById("bm25Toggle").checked;
+            const vectorOn = document.getElementById("vectorToggle").checked;
+            // Module 18 baru punya "vector"/"bm25" (belum ada "hybrid") — default "vector".
+            let searchMethod = "vector";
+            if (bm25On && !vectorOn) searchMethod = "bm25";
 
             try {
                 const response = await fetch("/chat/stream", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ messages: conversation, use_rag: useRag }),
+                    body: JSON.stringify({ messages: conversation, use_rag: useRag, search_method: searchMethod }),
                 });
 
                 const reader = response.body.getReader();

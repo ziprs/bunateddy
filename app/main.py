@@ -53,7 +53,7 @@ class ChatMessage(BaseModel):
 class ChatStreamRequest(BaseModel):
     messages: list[ChatMessage]
     use_rag: bool = True
-    search_method: Literal["vector", "bm25"] = "vector"
+    search_method: Literal["vector", "bm25", "hybrid"] = "hybrid"
 
 
 HISTORY_WINDOW = 10
@@ -79,6 +79,13 @@ def chat_stream(request: ChatStreamRequest) -> StreamingResponse:
         try:
             if request.search_method == "bm25":
                 results = vector_store.search_bm25(last_user_message, top_k=6)
+            elif request.search_method == "hybrid":
+                query_embedding = embed_text(last_user_message, base_url=OLLAMA_BASE_URL)
+                results = vector_store.search_hybrid(
+                    query_text=last_user_message,
+                    query_embedding=query_embedding,
+                    top_k=3,
+                )
             else:
                 query_embedding = embed_text(last_user_message, base_url=OLLAMA_BASE_URL)
                 results = vector_store.search(query_embedding, top_k=6)

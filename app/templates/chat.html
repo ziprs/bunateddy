@@ -24,8 +24,8 @@
             Pakai RAG (cari dari dokumen)
         </label>
         <fieldset class="search-method-select">
-            <legend>Metode pencarian:</legend>
-            <label><input type="checkbox" id="bm25Toggle"> BM25 (kata kunci)</label>
+            <legend>Metode pencarian (centang keduanya = Hybrid):</legend>
+            <label><input type="checkbox" id="bm25Toggle" checked> BM25 (kata kunci)</label>
             <label><input type="checkbox" id="vectorToggle" checked> Vector (makna)</label>
         </fieldset>
     </div>
@@ -68,9 +68,9 @@
             const useRag = document.getElementById("useRagToggle").checked;
             const bm25On = document.getElementById("bm25Toggle").checked;
             const vectorOn = document.getElementById("vectorToggle").checked;
-            // Module 18 baru punya "vector"/"bm25" (belum ada "hybrid") — default "vector".
-            let searchMethod = "vector";
+            let searchMethod = "hybrid";  // keduanya dicentang ATAU keduanya kosong
             if (bm25On && !vectorOn) searchMethod = "bm25";
+            else if (vectorOn && !bm25On) searchMethod = "vector";
 
             try {
                 const response = await fetch("/chat/stream", {

@@ -28,6 +28,10 @@
             <label><input type="checkbox" id="bm25Toggle" checked> BM25 (kata kunci)</label>
             <label><input type="checkbox" id="vectorToggle" checked> Vector (makna)</label>
         </fieldset>
+        <label class="rerank-toggle">
+            <input type="checkbox" id="useRerankingToggle" checked>
+            Rerank hasil (cross-encoder)
+        </label>
     </div>
     <script>
         const form = document.getElementById("chat-form");
@@ -71,12 +75,18 @@
             let searchMethod = "hybrid";  // keduanya dicentang ATAU keduanya kosong
             if (bm25On && !vectorOn) searchMethod = "bm25";
             else if (vectorOn && !bm25On) searchMethod = "vector";
+            const useReranking = document.getElementById("useRerankingToggle").checked;
 
             try {
                 const response = await fetch("/chat/stream", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ messages: conversation, use_rag: useRag, search_method: searchMethod }),
+                    body: JSON.stringify({
+                        messages: conversation,
+                        use_rag: useRag,
+                        search_method: searchMethod,
+                        use_reranking: useReranking,
+                    }),
                 });
 
                 const reader = response.body.getReader();

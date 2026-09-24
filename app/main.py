@@ -11,6 +11,7 @@ from langfuse import Langfuse
 from psycopg.rows import dict_row
 from pydantic import BaseModel
 
+from app.agent import build_agent
 from app.db import get_connection, get_write_connection
 from app.embeddings import embed_text
 from app.ingest import ingest_document
@@ -18,6 +19,7 @@ from app.ollama_client import OllamaClient
 from app.reranker import Reranker
 from app.system_prompt import (
     TEDDY_SYSTEM_PROMPT,
+    TEDDY_SYSTEM_PROMPT_AGENT,
     TEDDY_SYSTEM_PROMPT_NO_CONTEXT,
     TEDDY_SYSTEM_PROMPT_RAG_OFF,
 )
@@ -75,12 +77,47 @@ class ChatStreamRequest(BaseModel):
     use_reranking: bool = True
 
 
+class ChatRequest(BaseModel):
+    message: str
+
+
+class ChatResponse(BaseModel):
+    reply: str
+
+
 HISTORY_WINDOW = 10
 
 
 @app.get("/health")
 def health_check():
     return {"status": "ok"}
+
+
+@app.post("/chat", response_model=ChatResponse)
+def chat(request: ChatRequest) -> ChatResponse:
+    trace = langfuse_client.trace(name="chat_agent", input={"message": request.message})
+
+    agent = build_agent(
+        ollama_client=ollama_client,
+        vector_store=vector_store,
+        ollama_base_url=OLLAMA_BASE_URL,
+        reranker=reranker,
+        trace=trace,
+        model_name=os.environ.get("OLLAMA_MODEL", "llama3.2:3b"),
+    )
+
+    initial_state = {
+        "messages": [
+            {"role": "system", "content": TEDDY_SYSTEM_PROMPT_AGENT},
+            {"role": "user", "content": request.message},
+        ]
+    }
+    final_state = agent.invoke(initial_state)
+    reply = final_state["messages"][-1]["content"]
+
+    trace.update(output={"reply": reply, "message_count": len(final_state["messages"])})
+    langfuse_client.flush()
+    return ChatResponse(reply=reply)
 
 
 def traced_chat_stream(trace, ollama_messages: list[dict]):

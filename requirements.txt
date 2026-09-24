@@ -10,3 +10,4 @@ torch==2.6.0+cpu
 sentence-transformers==3.2.1
 langfuse>=2.0,<3.0
 psycopg[binary]==3.2.3
+langgraph==0.2.39

@@ -64,7 +64,10 @@ services:
       - "8000:8000"
     environment:
       OLLAMA_BASE_URL: http://ollama:11434
-      OLLAMA_MODEL: llama3.2:3b
+      # qwen3.5:9b menggantikan llama3.2:3b (routing 21->30/30, multi-hop 0->9/9 pada uji TEDDY).
+      # Kembali ke model lama: OLLAMA_MODEL: llama3.2:3b dan hapus/kosongkan OLLAMA_THINK.
+      OLLAMA_MODEL: qwen3.5:9b
+      OLLAMA_THINK: "false"
       OLLAMA_TEMPERATURE: "0.1"
       KNOWLEDGE_BASE_PATH: /app/knowledge-base
       OPENSEARCH_BASE_URL: http://opensearch:9200

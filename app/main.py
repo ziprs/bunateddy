@@ -37,6 +37,10 @@ ollama_client = OllamaClient(
     temperature=(
         float(os.environ["OLLAMA_TEMPERATURE"]) if os.environ.get("OLLAMA_TEMPERATURE") else None
     ),
+    # "true"/"false" untuk model penalaran (qwen3.5); kosong = tidak dikirim ke Ollama
+    think=(
+        os.environ["OLLAMA_THINK"].lower() == "true" if os.environ.get("OLLAMA_THINK") else None
+    ),
 )
 
 KNOWLEDGE_BASE_PATH = os.environ.get("KNOWLEDGE_BASE_PATH", "/app/knowledge-base")

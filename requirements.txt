@@ -9,3 +9,4 @@ python-multipart==0.0.12
 torch==2.6.0+cpu
 sentence-transformers==3.2.1
 langfuse>=2.0,<3.0
+psycopg[binary]==3.2.3

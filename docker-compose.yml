@@ -74,12 +74,19 @@ services:
       LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
       LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
       LANGFUSE_HOST: http://langfuse:3000
+      # Module 23: dua role terpisah (least privilege); password dev-only, lihat db/seed.sql
+      POSTGRES_READONLY_DSN: postgresql://teddy_readonly:readonly_dev_only@postgres:5432/teddy_operasional
+      POSTGRES_WRITER_DSN: postgresql://teddy_writer:writer_dev_only@postgres:5432/teddy_operasional
     volumes:
       - ./knowledge-base:/app/knowledge-base
       - hf_cache:/app/.cache/huggingface
     depends_on:
-      - ollama
-      - opensearch
+      ollama:
+        condition: service_started
+      opensearch:
+        condition: service_started
+      postgres:
+        condition: service_healthy
 
   langfuse-db:
     image: postgres:15-alpine
@@ -113,8 +120,27 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: teddy_operasional
+      POSTGRES_USER: teddy_admin
+      # Password acak ada di file .env (tidak di-commit)
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:-changeme_dev_only}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./db/seed.sql:/docker-entrypoint-initdb.d/01-seed.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U teddy_admin -d teddy_operasional"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
 volumes:
   ollama_data:
   opensearch_data:
   hf_cache:
   langfuse_db_data:
+  postgres_data:

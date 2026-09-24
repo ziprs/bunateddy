@@ -79,6 +79,7 @@ class ChatStreamRequest(BaseModel):
 
 class ChatRequest(BaseModel):
     message: str
+    history: list[ChatMessage] = []
 
 
 class ChatResponse(BaseModel):
@@ -106,10 +107,13 @@ def chat(request: ChatRequest) -> ChatResponse:
         model_name=os.environ.get("OLLAMA_MODEL", "llama3.2:3b"),
     )
 
+    history_messages = [{"role": m.role, "content": m.content} for m in request.history]
+    recent_history = (history_messages + [{"role": "user", "content": request.message}])[-HISTORY_WINDOW:]
+
     initial_state = {
         "messages": [
             {"role": "system", "content": TEDDY_SYSTEM_PROMPT_AGENT},
-            {"role": "user", "content": request.message},
+            *recent_history,
         ]
     }
     final_state = agent.invoke(initial_state)

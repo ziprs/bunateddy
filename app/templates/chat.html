@@ -32,6 +32,10 @@
             <input type="checkbox" id="useRerankingToggle" checked>
             Rerank hasil (cross-encoder)
         </label>
+        <label class="agent-toggle">
+            <input type="checkbox" id="agentModeToggle">
+            Pakai Agent (RAG + SQL tool)
+        </label>
     </div>
     <script>
         const form = document.getElementById("chat-form");
@@ -76,30 +80,47 @@
             if (bm25On && !vectorOn) searchMethod = "bm25";
             else if (vectorOn && !bm25On) searchMethod = "vector";
             const useReranking = document.getElementById("useRerankingToggle").checked;
+            const agentMode = document.getElementById("agentModeToggle").checked;
 
             try {
-                const response = await fetch("/chat/stream", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({
-                        messages: conversation,
-                        use_rag: useRag,
-                        search_method: searchMethod,
-                        use_reranking: useReranking,
-                    }),
-                });
-
-                const reader = response.body.getReader();
-                const decoder = new TextDecoder();
                 let fullReply = "";
 
-                while (true) {
-                    const { done, value } = await reader.read();
-                    if (done) break;
-                    // Token pertama otomatis menimpa indikator "sedang mengetik".
-                    fullReply += decoder.decode(value, { stream: true });
+                if (agentMode) {
+                    // Agent (/chat): tidak streaming, jawaban muncul sekaligus setelah tool selesai.
+                    const agentHistory = conversation.slice(0, -1); // tanpa pesan baru ini
+                    const response = await fetch("/chat", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ message, history: agentHistory }),
+                    });
+                    if (!response.ok) throw new Error(`server membalas HTTP ${response.status}`);
+                    const data = await response.json();
+                    fullReply = data.reply;
                     replyEl.innerHTML = `<b>BUNTED:</b> ${escapeHtml(fullReply)}`;
                     history.scrollTop = history.scrollHeight;
+                } else {
+                    const response = await fetch("/chat/stream", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                            messages: conversation,
+                            use_rag: useRag,
+                            search_method: searchMethod,
+                            use_reranking: useReranking,
+                        }),
+                    });
+
+                    const reader = response.body.getReader();
+                    const decoder = new TextDecoder();
+
+                    while (true) {
+                        const { done, value } = await reader.read();
+                        if (done) break;
+                        // Token pertama otomatis menimpa indikator "sedang mengetik".
+                        fullReply += decoder.decode(value, { stream: true });
+                        replyEl.innerHTML = `<b>BUNTED:</b> ${escapeHtml(fullReply)}`;
+                        history.scrollTop = history.scrollHeight;
+                    }
                 }
 
                 conversation.push({ role: "assistant", content: fullReply });
@@ -111,6 +132,15 @@
                 input.disabled = false;
                 input.focus();
             }
+        });
+
+        // Saat mode Agent aktif, retrieval diputuskan agent lewat tool: kontrol lama tidak berlaku.
+        const RETRIEVAL_TOGGLES = ["useRagToggle", "bm25Toggle", "vectorToggle", "useRerankingToggle"];
+
+        document.getElementById("agentModeToggle").addEventListener("change", (e) => {
+            RETRIEVAL_TOGGLES.forEach((id) => {
+                document.getElementById(id).disabled = e.target.checked;
+            });
         });
 
         document.getElementById("reset-btn").addEventListener("click", () => {

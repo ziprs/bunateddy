@@ -4,6 +4,7 @@ from typing import Annotated, TypedDict
 from langgraph.graph import END, StateGraph
 
 from app.tools.rag_tool import RAG_TOOL_SCHEMA, rag_search
+from app.tools.sql_tool import SQL_TOOL_SCHEMA, query_data_operasional
 
 
 class AgentState(TypedDict):
@@ -18,7 +19,7 @@ def build_agent(
     trace=None,
     model_name: str = "llama3.2:3b",
 ):
-    tools_schema = [RAG_TOOL_SCHEMA]
+    tools_schema = [RAG_TOOL_SCHEMA, SQL_TOOL_SCHEMA]
 
     def call_model(state: AgentState) -> dict:
         generation = trace.generation(
@@ -40,14 +41,19 @@ def build_agent(
 
             span = trace.span(name=f"agent_tool:{name}", input=args) if trace else None
 
-            if name == "cari_dokumen_sop":
-                result = rag_search(args["query"], vector_store, ollama_base_url, reranker=reranker)
-            else:
-                result = f"Tool '{name}' tidak dikenal."
+            try:
+                if name == "cari_dokumen_sop":
+                    result = rag_search(args["query"], vector_store, ollama_base_url, reranker=reranker)
+                elif name == "query_data_operasional":
+                    result = query_data_operasional(**args)
+                else:
+                    result = f"Tool '{name}' tidak dikenal."
+            except (TypeError, KeyError) as e:
+                result = f"Tool '{name}' dipanggil dengan argumen tidak lengkap/tidak valid ({e}). Coba tanyakan ulang dengan lebih spesifik."
 
             if span:
                 span.end(output={"result": result[:300]})
-            tool_messages.append({"role": "tool", "content": result})
+            tool_messages.append({"role": "tool", "content": result, "tool_call_id": call.get("id"), "name": name})
         return {"messages": tool_messages}
 
     def should_continue(state: AgentState) -> str:

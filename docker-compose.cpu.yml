@@ -1,0 +1,20 @@
+# docker-compose.cpu.yml — untuk mesin TANPA GPU NVIDIA (laptop biasa, Mac Apple Silicon).
+# docker-compose.yml meminta GPU NVIDIA untuk service ollama; di mesin tanpa GPU itu
+# container ollama gagal start. File ini menghapus permintaan GPU tersebut.
+#
+# Pakai (Compose v2.24+ karena memakai tag !reset):
+#   docker compose -f docker-compose.yml -f docker-compose.cpu.yml up -d --build
+# Atau tulis sekali di .env supaya tidak perlu -f setiap kali:
+#   COMPOSE_FILE=docker-compose.yml;docker-compose.cpu.yml   (Windows)
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.cpu.yml   (macOS/Linux)
+services:
+  ollama:
+    deploy: !reset {}
+
+  # qwen3.5:9b di CPU lambat (bisa puluhan detik per jawaban). Untuk demo yang lebih cepat,
+  # buka komentar di bawah — konsekuensinya kualitas agent turun (uji kelas: pilih tool
+  # 21/30 vs 30/30, multi-hop 0/9 vs 9/9). Jangan lupa: ollama pull llama3.2:3b
+  # api:
+  #   environment:
+  #     OLLAMA_MODEL: llama3.2:3b
+  #     OLLAMA_THINK: ""

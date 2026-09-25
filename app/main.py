@@ -4,14 +4,17 @@ from typing import Literal
 import httpx
 import psycopg
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from langfuse import Langfuse
 from psycopg.rows import dict_row
 from pydantic import BaseModel
+from starlette.middleware.sessions import SessionMiddleware
 
 from app.agent import build_agent
+from app.audit import log_audit
+from app.auth import get_current_user, verify_user
 from app.db import get_connection, get_write_connection
 from app.embeddings import embed_text
 from app.ingest import ingest_document
@@ -26,6 +29,13 @@ from app.system_prompt import (
 from app.vector_store import VectorStore
 
 app = FastAPI(title="BUNTED")
+# Module 27: SessionMiddleware menandatangani cookie sesi (via itsdangerous) sehingga
+# isinya (user_id, role) tidak bisa dipalsu client. Secret asli di .env (SESSION_SECRET).
+app.add_middleware(
+    SessionMiddleware,
+    secret_key=os.environ.get("SESSION_SECRET", "teddy-dev-session-secret-change-me"),
+    max_age=8 * 60 * 60,  # 8 jam
+)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
 
@@ -98,9 +108,45 @@ def health_check():
     return {"status": "ok"}
 
 
+@app.get("/login", response_class=HTMLResponse)
+def login_page(request: Request):
+    if get_current_user(request):
+        return RedirectResponse("/", status_code=303)
+    return templates.TemplateResponse(request, "login.html", {"error": None})
+
+
+@app.post("/login")
+def login_submit(request: Request, username: str = Form(...), password: str = Form(...)):
+    user = verify_user(username, password)
+    if not user:
+        return templates.TemplateResponse(
+            request, "login.html", {"error": "Username atau password salah."}, status_code=401
+        )
+    request.session["user_id"] = user["user_id"]
+    request.session["role"] = user["role"]
+    request.session["nama"] = user["nama"]
+    return RedirectResponse("/", status_code=303)
+
+
+@app.get("/logout")
+def logout(request: Request):
+    request.session.clear()
+    return RedirectResponse("/login", status_code=303)
+
+
 @app.post("/chat", response_model=ChatResponse)
-def chat(request: ChatRequest) -> ChatResponse:
-    trace = langfuse_client.trace(name="chat_agent", input={"message": request.message})
+def chat(http_request: Request, request: ChatRequest) -> ChatResponse:
+    # Module 27: role & user_id HANYA dari sesi login, tidak pernah dari body request.
+    user = get_current_user(http_request)
+    if not user:
+        raise HTTPException(status_code=401, detail="Belum login")
+
+    trace = langfuse_client.trace(
+        name="chat_agent",
+        input={"message": request.message},
+        user_id=user["user_id"],
+        metadata={"role": user["role"]},
+    )
 
     agent = build_agent(
         ollama_client=ollama_client,
@@ -118,13 +164,37 @@ def chat(request: ChatRequest) -> ChatResponse:
         "messages": [
             {"role": "system", "content": TEDDY_SYSTEM_PROMPT_AGENT},
             *recent_history,
-        ]
+        ],
+        "role": user["role"],  # dari sesi, bukan body
+        "called_tools": [],
     }
     final_state = agent.invoke(initial_state)
     reply = final_state["messages"][-1]["content"]
 
     trace.update(output={"reply": reply, "message_count": len(final_state["messages"])})
     langfuse_client.flush()
+
+    # Audit dicatat SETELAH reply didapat; log_audit() menelan error DB-nya sendiri,
+    # jadi kegagalan audit tidak menggagalkan jawaban ke user.
+    called_tools = final_state.get("called_tools", [])
+    if called_tools:
+        for entry in called_tools:
+            log_audit(
+                user_id=user["user_id"],
+                role=user["role"],
+                pertanyaan=request.message,
+                tool_dipanggil=entry["tool"],
+                akses_diizinkan=entry["diizinkan"],
+            )
+    else:
+        log_audit(
+            user_id=user["user_id"],
+            role=user["role"],
+            pertanyaan=request.message,
+            tool_dipanggil=None,
+            akses_diizinkan=True,
+        )
+
     return ChatResponse(reply=reply)
 
 
@@ -147,7 +217,11 @@ def traced_chat_stream(trace, ollama_messages: list[dict]):
 
 
 @app.post("/chat/stream")
-def chat_stream(request: ChatStreamRequest) -> StreamingResponse:
+def chat_stream(http_request: Request, request: ChatStreamRequest) -> StreamingResponse:
+    user = get_current_user(http_request)
+    if not user:
+        raise HTTPException(status_code=401, detail="Belum login")
+
     if not request.messages or request.messages[-1].role != "user":
         raise HTTPException(
             status_code=400,
@@ -160,7 +234,9 @@ def chat_stream(request: ChatStreamRequest) -> StreamingResponse:
     trace = langfuse_client.trace(
         name="chat_stream",
         input={"message": last_user_message},
+        user_id=user["user_id"],
         metadata={
+            "role": user["role"],
             "use_rag": request.use_rag,
             "search_method": request.search_method,
             "use_reranking": request.use_reranking,
@@ -241,20 +317,29 @@ def chat_stream(request: ChatStreamRequest) -> StreamingResponse:
 
 @app.get("/", response_class=HTMLResponse)
 def chat_page(request: Request):
-    return templates.TemplateResponse(request, "chat.html")
+    user = get_current_user(request)
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+    return templates.TemplateResponse(request, "chat.html", {"user": user})
 
 
 @app.get("/upload", response_class=HTMLResponse)
 def upload_page(request: Request):
+    user = get_current_user(request)
+    if not user:
+        return RedirectResponse("/login", status_code=303)
     return templates.TemplateResponse(
         request,
         "upload.html",
-        {"message": None, "documents": list_knowledge_base_documents()},
+        {"message": None, "documents": list_knowledge_base_documents(), "user": user},
     )
 
 
 @app.post("/upload", response_class=HTMLResponse)
 def upload_document(request: Request, file: UploadFile = File(...)):
+    user = get_current_user(request)
+    if not user:
+        return RedirectResponse("/login", status_code=303)
     # basename(): cegah nama file berisi path (mis. "../../x") keluar dari folder knowledge base
     filename = os.path.basename(file.filename or "")
     if not filename.endswith(SUPPORTED_EXTENSIONS):
@@ -262,7 +347,7 @@ def upload_document(request: Request, file: UploadFile = File(...)):
         return templates.TemplateResponse(
             request,
             "upload.html",
-            {"message": message, "documents": list_knowledge_base_documents()},
+            {"message": message, "documents": list_knowledge_base_documents(), "user": user},
             status_code=400,
         )
 
@@ -282,7 +367,7 @@ def upload_document(request: Request, file: UploadFile = File(...)):
     return templates.TemplateResponse(
         request,
         "upload.html",
-        {"message": message, "documents": list_knowledge_base_documents()},
+        {"message": message, "documents": list_knowledge_base_documents(), "user": user},
     )
 
 
@@ -317,6 +402,7 @@ def render_data_operasional(
             "error": error,
             "pengajuan_kredit": fetch_pengajuan_kredit(),
             "klaim_asuransi": fetch_klaim_asuransi(),
+            "user": get_current_user(request),
         },
         status_code=status_code,
     )
@@ -324,6 +410,8 @@ def render_data_operasional(
 
 @app.get("/data-operasional", response_class=HTMLResponse)
 def data_operasional_page(request: Request):
+    if not get_current_user(request):
+        return RedirectResponse("/login", status_code=303)
     return render_data_operasional(request)
 
 
@@ -337,6 +425,8 @@ def add_pengajuan_kredit(
     tanggal_pengajuan: str = Form(...),
     alasan_penolakan: str = Form(""),
 ):
+    if not get_current_user(request):
+        return RedirectResponse("/login", status_code=303)
     try:
         with get_write_connection() as conn:
             with conn.cursor() as cur:
@@ -368,6 +458,8 @@ def add_klaim_asuransi(
     status: str = Form(...),
     tanggal_klaim: str = Form(...),
 ):
+    if not get_current_user(request):
+        return RedirectResponse("/login", status_code=303)
     try:
         with get_write_connection() as conn:
             with conn.cursor() as cur:

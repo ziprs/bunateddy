@@ -140,3 +140,27 @@ form:not(#chat-form) button {
 .data-table th {
     background: #f4f4f4;
 }
+
+/* Tambahan Module 27: login & banner user aktif */
+.login-form label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.user-banner {
+    background: #eef2f7;
+    padding: 8px 12px;
+    border-radius: 6px;
+    margin-bottom: 16px;
+    font-size: 14px;
+}
+
+.user-banner a {
+    margin-left: 8px;
+}
+
+.demo-accounts {
+    font-size: 0.9em;
+    color: #555;
+}

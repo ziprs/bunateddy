@@ -11,8 +11,17 @@ from app.tools.sql_tool import SQL_TOOL_SCHEMA, query_data_operasional
 MAX_TOOL_ROUNDS = int(os.environ.get("MAX_TOOL_ROUNDS", "3"))
 
 
+SQL_ALLOWED_ROLES = {"staff_finance", "supervisor"}
+
+# Module 27: SEMUA tool ditawarkan ke SEMUA role; RBAC ditegakkan saat eksekusi di call_tool.
+# (Menyembunyikan tool per role membuat model mengarang dan percobaannya tidak tercatat.)
+ALL_TOOLS = [RAG_TOOL_SCHEMA, SQL_TOOL_SCHEMA]
+
+
 class AgentState(TypedDict):
     messages: Annotated[list[dict], operator.add]
+    role: str
+    called_tools: Annotated[list[dict], operator.add]
 
 
 def _count_tool_rounds(messages: list[dict]) -> int:
@@ -27,14 +36,13 @@ def build_agent(
     trace=None,
     model_name: str = "llama3.2:3b",
 ):
-    tools_schema = [RAG_TOOL_SCHEMA, SQL_TOOL_SCHEMA]
-
     def call_model(state: AgentState) -> dict:
         generation = trace.generation(
             name="agent_call_model", model=model_name, input=state["messages"]
         ) if trace else None
 
-        response_message = ollama_client.chat(state["messages"], tools=tools_schema)
+        # Semua role ditawari semua tool; keputusan izin ada di call_tool.
+        response_message = ollama_client.chat(state["messages"], tools=ALL_TOOLS)
 
         if generation:
             generation.end(output=response_message)
@@ -43,6 +51,7 @@ def build_agent(
     def call_tool(state: AgentState) -> dict:
         last_message = state["messages"][-1]
         tool_messages = []
+        called = []
         for call in last_message.get("tool_calls", []):
             name = call["function"]["name"]
             args = call["function"]["arguments"]
@@ -50,19 +59,31 @@ def build_agent(
             span = trace.span(name=f"agent_tool:{name}", input=args) if trace else None
 
             try:
-                if name == "cari_dokumen_sop":
+                if name == "query_data_operasional" and state.get("role") not in SQL_ALLOWED_ROLES:
+                    # RBAC: tolak SEBELUM satu query pun dijalankan ke database
+                    result = (
+                        "Akses ditolak: role Anda tidak berwenang mengakses data "
+                        "operasional. Hubungi supervisor kalau ini seharusnya diizinkan."
+                    )
+                    called.append({"tool": name, "diizinkan": False})
+                elif name == "cari_dokumen_sop":
                     result = rag_search(args["query"], vector_store, ollama_base_url, reranker=reranker)
+                    called.append({"tool": name, "diizinkan": True})
                 elif name == "query_data_operasional":
                     result = query_data_operasional(**args)
+                    called.append({"tool": name, "diizinkan": True})
                 else:
                     result = f"Tool '{name}' tidak dikenal."
+                    called.append({"tool": name, "diizinkan": False})
             except (TypeError, KeyError) as e:
                 result = f"Tool '{name}' dipanggil dengan argumen tidak lengkap/tidak valid ({e}). Coba tanyakan ulang dengan lebih spesifik."
+                # akses_diizinkan = keputusan RBAC (role berwenang), bukan keberhasilan eksekusi
+                called.append({"tool": name, "diizinkan": True})
 
             if span:
-                span.end(output={"result": result[:300]})
+                span.end(output={"result": result[:300], "diizinkan": called[-1]["diizinkan"]})
             tool_messages.append({"role": "tool", "content": result, "tool_call_id": call.get("id"), "name": name})
-        return {"messages": tool_messages}
+        return {"messages": tool_messages, "called_tools": called}
 
     def force_answer(state: AgentState) -> dict:
         generation = trace.generation(

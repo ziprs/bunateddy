@@ -1,0 +1,28 @@
+<!-- app/templates/login.html -->
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <title>BUNTED — Login</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+    <div class="container">
+        <h1>BUNTED — Masuk</h1>
+        <form action="/login" method="post" class="login-form">
+            <label>Username <input type="text" name="username" required autofocus></label>
+            <label>Password <input type="password" name="password" required></label>
+            <button type="submit">Masuk</button>
+        </form>
+        {% if error %}<p class="error">{{ error }}</p>{% endif %}
+        <details class="demo-accounts">
+            <summary>Akun demo (password semua: <code>teddy123</code>)</summary>
+            <ul>
+                <li><code>budi.umum</code> — Staff Umum (hanya dokumen SOP)</li>
+                <li><code>sari.finance</code> — Staff Finance (dokumen + data operasional)</li>
+                <li><code>andi.super</code> — Supervisor (dokumen + data operasional)</li>
+            </ul>
+        </details>
+    </div>
+</body>
+</html>

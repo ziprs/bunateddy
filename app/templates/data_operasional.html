@@ -10,6 +10,7 @@
     <div class="container">
         <h1>Data Operasional</h1>
         <nav><a href="/">Chat</a> | <a href="/upload">Knowledge Base</a> | <a href="/data-operasional">Data Operasional</a></nav>
+        {% if user %}<div class="user-banner">Masuk sebagai <b>{{ user.nama }}</b> [{{ user.role_label }}] · <a href="/logout">Logout</a></div>{% endif %}
         {% if message %}<p class="success">{{ message }}</p>{% endif %}
         {% if error %}<p class="error">{{ error }}</p>{% endif %}
 

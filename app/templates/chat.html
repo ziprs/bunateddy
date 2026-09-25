@@ -9,6 +9,7 @@
     <div class="container">
         <h1>BUNTED — Buna Teddy Assistant</h1>
         <nav><a href="/">Chat</a> | <a href="/upload">Knowledge Base</a> | <a href="/data-operasional">Data Operasional</a></nav>
+        {% if user %}<div class="user-banner">Masuk sebagai <b>{{ user.nama }}</b> [{{ user.role_label }}] · <a href="/logout">Logout</a></div>{% endif %}
         <div class="chat-meta">
             <span id="message-count">0 pesan</span>
             <span id="windowing-note" hidden>— windowing aktif, hanya 10 pesan terakhir dikirim ke BUNTED</span>
@@ -93,6 +94,7 @@
                         headers: { "Content-Type": "application/json" },
                         body: JSON.stringify({ message, history: agentHistory }),
                     });
+                    if (response.status === 401) { window.location.href = "/login"; return; }
                     if (!response.ok) throw new Error(`server membalas HTTP ${response.status}`);
                     const data = await response.json();
                     fullReply = data.reply;
@@ -109,6 +111,9 @@
                             use_reranking: useReranking,
                         }),
                     });
+                    // Sesi habis/belum login: kembali ke halaman login (Module 27).
+                    if (response.status === 401) { window.location.href = "/login"; return; }
+                    if (!response.ok) throw new Error(`server membalas HTTP ${response.status}`);
 
                     const reader = response.body.getReader();
                     const decoder = new TextDecoder();

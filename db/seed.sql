@@ -40,3 +40,23 @@ GRANT CONNECT ON DATABASE teddy_operasional TO teddy_writer;
 GRANT USAGE ON SCHEMA public TO teddy_writer;
 GRANT INSERT ON pengajuan_kredit, klaim_asuransi TO teddy_writer;
 GRANT USAGE, SELECT ON SEQUENCE pengajuan_kredit_id_seq, klaim_asuransi_id_seq TO teddy_writer;
+
+-- Module 27: audit trail. Tabel append-only dari sisi aplikasi.
+CREATE TABLE audit_log (
+    id SERIAL PRIMARY KEY,
+    waktu TIMESTAMPTZ NOT NULL DEFAULT now(),
+    user_id VARCHAR(50) NOT NULL,
+    role VARCHAR(20) NOT NULL,
+    pertanyaan TEXT NOT NULL,
+    tool_dipanggil VARCHAR(50),
+    akses_diizinkan BOOLEAN NOT NULL,
+    ringkasan_data_diakses TEXT
+);
+
+-- Role aplikasi untuk audit: hanya INSERT + SELECT ke audit_log. Sengaja TANPA UPDATE/DELETE
+-- (jejak tidak bisa diubah/dihapus lewat aplikasi) dan TANPA akses ke tabel data nasabah.
+CREATE ROLE teddy_app WITH LOGIN PASSWORD 'app_dev_only';
+GRANT CONNECT ON DATABASE teddy_operasional TO teddy_app;
+GRANT USAGE ON SCHEMA public TO teddy_app;
+GRANT INSERT, SELECT ON audit_log TO teddy_app;
+GRANT USAGE, SELECT ON SEQUENCE audit_log_id_seq TO teddy_app;

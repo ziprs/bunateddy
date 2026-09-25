@@ -10,15 +10,18 @@ from fastapi.templating import Jinja2Templates
 from langfuse import Langfuse
 from psycopg.rows import dict_row
 from pydantic import BaseModel
+from redis import RedisError
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.agent import build_agent
 from app.audit import log_audit
 from app.auth import get_current_user, verify_user
+from app.cache import get_cached_answer, invalidate_answer_cache, set_cached_answer
 from app.db import get_connection, get_write_connection
 from app.embeddings import embed_text
-from app.ingest import ingest_document
 from app.ollama_client import OllamaClient
+from app.queue import ingest_queue
+from app.rate_limit import check_rate_limit
 from app.reranker import Reranker
 from app.system_prompt import (
     TEDDY_SYSTEM_PROMPT,
@@ -98,6 +101,7 @@ class ChatRequest(BaseModel):
 
 class ChatResponse(BaseModel):
     reply: str
+    tool_used: str = "none"  # Module 28: "cache" kalau jawaban diambil dari Redis
 
 
 HISTORY_WINDOW = 10
@@ -140,6 +144,23 @@ def chat(http_request: Request, request: ChatRequest) -> ChatResponse:
     user = get_current_user(http_request)
     if not user:
         raise HTTPException(status_code=401, detail="Belum login")
+    check_rate_limit(http_request, bucket="chat")
+
+    # Module 28: cache-aside. Key memuat role (dari sesi) supaya jawaban tidak bocor antar role.
+    # Percakapan multi-turn tidak di-cache: jawabannya bergantung pada riwayat, bukan cuma pesan ini.
+    cacheable = not request.history
+    if cacheable:
+        cached = get_cached_answer(request.message, user["role"], "hybrid", True)
+        if cached is not None:
+            # Cache hit tetap dicatat audit: pertanyaannya tetap terjadi (keputusan sadar)
+            log_audit(
+                user_id=user["user_id"],
+                role=user["role"],
+                pertanyaan=request.message,
+                tool_dipanggil="cache",
+                akses_diizinkan=True,
+            )
+            return ChatResponse(reply=cached, tool_used="cache")
 
     trace = langfuse_client.trace(
         name="chat_agent",
@@ -195,6 +216,8 @@ def chat(http_request: Request, request: ChatRequest) -> ChatResponse:
             akses_diizinkan=True,
         )
 
+    if cacheable:
+        set_cached_answer(request.message, user["role"], "hybrid", True, reply)
     return ChatResponse(reply=reply)
 
 
@@ -221,6 +244,7 @@ def chat_stream(http_request: Request, request: ChatStreamRequest) -> StreamingR
     user = get_current_user(http_request)
     if not user:
         raise HTTPException(status_code=401, detail="Belum login")
+    check_rate_limit(http_request, bucket="chat")
 
     if not request.messages or request.messages[-1].role != "user":
         raise HTTPException(
@@ -340,6 +364,7 @@ def upload_document(request: Request, file: UploadFile = File(...)):
     user = get_current_user(request)
     if not user:
         return RedirectResponse("/login", status_code=303)
+    check_rate_limit(request, bucket="upload", max_requests=5)
     # basename(): cegah nama file berisi path (mis. "../../x") keluar dari folder knowledge base
     filename = os.path.basename(file.filename or "")
     if not filename.endswith(SUPPORTED_EXTENSIONS):
@@ -356,13 +381,18 @@ def upload_document(request: Request, file: UploadFile = File(...)):
     with open(dest_path, "wb") as f:
         f.write(file.file.read())
 
+    # Module 28: embedding dipindah ke service worker; /upload langsung membalas.
+    # Konsekuensinya jumlah chunk belum diketahui saat membalas (lihat log worker).
     try:
-        count = ingest_document(dest_path)
-        message = f"Dokumen '{filename}' berhasil diunggah dan di-index ({count} chunk)."
-    except httpx.HTTPError:
+        job = ingest_queue.enqueue("app.jobs.ingest_document_job", dest_path)
         message = (
-            f"Dokumen '{filename}' berhasil disimpan, tapi belum sempat di-index "
-            "(OpenSearch belum terjangkau) — akan otomatis diproses begitu pipeline-nya berjalan."
+            f"Dokumen '{filename}' berhasil diunggah dan sedang diproses di background "
+            f"(job {job.id}). Chunk-nya bisa dicari begitu proses selesai."
+        )
+    except RedisError:
+        message = (
+            f"Dokumen '{filename}' berhasil disimpan, tapi antrian proses (Redis) tidak terjangkau — "
+            "jalankan DAG Airflow ingest_documents untuk meng-index-nya."
         )
     return templates.TemplateResponse(
         request,
@@ -427,6 +457,7 @@ def add_pengajuan_kredit(
 ):
     if not get_current_user(request):
         return RedirectResponse("/login", status_code=303)
+    check_rate_limit(request, bucket="data-operasional", max_requests=10)
     try:
         with get_write_connection() as conn:
             with conn.cursor() as cur:
@@ -437,6 +468,7 @@ def add_pengajuan_kredit(
                     (nasabah_id, nama_nasabah, jumlah_pengajuan, status, tanggal_pengajuan, alasan_penolakan or None),
                 )
             conn.commit()
+        invalidate_answer_cache()  # jawaban data operasional di cache jadi basi
     except psycopg.Error as exc:
         # Mis. status di luar CHECK atau ID lebih dari 10 karakter: tampilkan, jangan 500
         return render_data_operasional(
@@ -460,6 +492,7 @@ def add_klaim_asuransi(
 ):
     if not get_current_user(request):
         return RedirectResponse("/login", status_code=303)
+    check_rate_limit(request, bucket="data-operasional", max_requests=10)
     try:
         with get_write_connection() as conn:
             with conn.cursor() as cur:
@@ -470,6 +503,7 @@ def add_klaim_asuransi(
                     (nasabah_id, nama_nasabah, jenis_klaim, jumlah_klaim, status, tanggal_klaim),
                 )
             conn.commit()
+        invalidate_answer_cache()  # jawaban data operasional di cache jadi basi
     except psycopg.Error as exc:
         return render_data_operasional(
             request, error=f"Gagal menyimpan klaim asuransi: {exc.diag.message_primary or exc}", status_code=400

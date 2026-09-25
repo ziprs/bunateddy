@@ -84,6 +84,8 @@ services:
       POSTGRES_APP_DSN: postgresql://teddy_app:app_dev_only@postgres:5432/teddy_operasional
       # Penandatangan cookie sesi login; nilai asli di .env (tidak di-commit)
       SESSION_SECRET: ${SESSION_SECRET:-teddy-dev-session-secret-change-me}
+      # Module 28: satu Redis untuk cache jawaban, job queue upload, dan rate limit
+      REDIS_URL: redis://redis:6379/0
     volumes:
       - ./knowledge-base:/app/knowledge-base
       - hf_cache:/app/.cache/huggingface
@@ -94,6 +96,46 @@ services:
         condition: service_started
       postgres:
         condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # Module 28: image sama dengan api, hanya command-nya beda (RQ worker untuk queue "ingest")
+  worker:
+    build: .
+    container_name: teddy-worker
+    restart: unless-stopped
+    command: rq worker ingest --url redis://redis:6379/0
+    environment:
+      OLLAMA_BASE_URL: http://ollama:11434
+      OPENSEARCH_BASE_URL: http://opensearch:9200
+      KNOWLEDGE_BASE_PATH: /app/knowledge-base
+      REDIS_URL: redis://redis:6379/0
+    volumes:
+      # Wajib sama dengan api: worker membaca file yang disimpan /upload
+      - ./knowledge-base:/app/knowledge-base
+    depends_on:
+      redis:
+        condition: service_healthy
+      # opensearch tidak punya healthcheck di compose ini -> service_started
+      opensearch:
+        condition: service_started
+      ollama:
+        condition: service_started
+
+  # Module 28: tanpa volume (cache & antrian boleh hilang saat restart). Port dibuka untuk
+  # belajar lewat redis-cli; di produksi tutup port ini dan pasang --requirepass.
+  redis:
+    image: redis:7-alpine
+    container_name: teddy-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
 
   langfuse-db:
     image: postgres:15-alpine

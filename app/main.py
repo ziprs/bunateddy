@@ -1,16 +1,20 @@
+import json
 import os
 from typing import Literal
+from urllib.parse import quote
 
 import httpx
 import psycopg
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from langfuse import Langfuse
 from psycopg.rows import dict_row
 from pydantic import BaseModel
 from redis import RedisError
+from rq.exceptions import NoSuchJobError
+from rq.job import Job
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.agent import build_agent
@@ -20,7 +24,7 @@ from app.cache import get_cached_answer, invalidate_answer_cache, set_cached_ans
 from app.db import get_connection, get_write_connection
 from app.embeddings import embed_text
 from app.ollama_client import OllamaClient
-from app.queue import ingest_queue
+from app.queue import ingest_queue, redis_conn
 from app.rate_limit import check_rate_limit
 from app.reranker import Reranker
 from app.system_prompt import (
@@ -82,6 +86,44 @@ def list_knowledge_base_documents() -> list[str]:
     )
 
 
+def chunk_counts_per_source() -> dict[str, int] | None:
+    """Jumlah chunk ter-index per nama file. None kalau OpenSearch tidak terjangkau."""
+    try:
+        response = httpx.post(
+            f"{OPENSEARCH_BASE_URL}/teddy-docs/_search",
+            json={"size": 0, "aggs": {"src": {"terms": {"field": "metadata.source.keyword", "size": 1000}}}},
+            timeout=3,
+        )
+        response.raise_for_status()
+        buckets = response.json()["aggregations"]["src"]["buckets"]
+        return {b["key"]: b["doc_count"] for b in buckets}
+    except (httpx.HTTPError, KeyError, ValueError):
+        return None
+
+
+def describe_knowledge_base_documents() -> dict:
+    """Daftar dokumen untuk halaman Knowledge Base (Module 29): ukuran + jumlah chunk ter-index."""
+    counts = chunk_counts_per_source()
+    documents = []
+    for name in list_knowledge_base_documents():
+        size = os.path.getsize(os.path.join(KNOWLEDGE_BASE_PATH, name))
+        documents.append({
+            "name": name,
+            "ext": name.rsplit(".", 1)[-1].lower(),
+            "size_kb": round(size / 1024, 1),
+            "chunks": None if counts is None else counts.get(name, 0),
+        })
+    return {
+        "documents": documents,
+        "index_online": counts is not None,
+        "total_chunks": sum(counts.values()) if counts else 0,
+    }
+
+
+def wants_json(request: Request) -> bool:
+    return "application/json" in request.headers.get("accept", "")
+
+
 class ChatMessage(BaseModel):
     role: str
     content: str
@@ -101,7 +143,34 @@ class ChatRequest(BaseModel):
 
 class ChatResponse(BaseModel):
     reply: str
-    tool_used: str = "none"  # Module 28: "cache" kalau jawaban diambil dari Redis
+    # "rag" | "sql" | "mixed" | "none", atau "cache" kalau jawaban diambil dari Redis (Module 28)
+    tool_used: str = "none"
+    # Module 29: nama file dokumen yang benar-benar dibaca agent (hanya tool yang diizinkan)
+    sources: list[str] = []
+    # Module 29: True kalau RBAC menolak setidaknya satu percobaan tool (Module 27)
+    blocked: bool = False
+    # Module 29: untuk cache hit, tool asli yang dulu menghasilkan jawaban ini
+    source_tool: str | None = None
+
+
+def summarize_called_tools(called_tools: list[dict]) -> tuple[str, list[str], bool]:
+    """Turunkan (tool_used, sources, blocked) dari called_tools agent untuk badge UI."""
+    used = {entry["tool"] for entry in called_tools if entry["diizinkan"]}
+    if "query_data_operasional" in used and "cari_dokumen_sop" in used:
+        tool_used = "mixed"  # dua tool untuk satu jawaban = multi-hop (Module 25)
+    elif "query_data_operasional" in used:
+        tool_used = "sql"
+    elif "cari_dokumen_sop" in used:
+        tool_used = "rag"
+    else:
+        tool_used = "none"
+
+    sources: list[str] = []
+    for entry in called_tools:
+        if entry["diizinkan"]:
+            sources.extend(entry.get("sumber", []))
+    blocked = any(not entry["diizinkan"] for entry in called_tools)
+    return tool_used, list(dict.fromkeys(sources)), blocked
 
 
 HISTORY_WINDOW = 10
@@ -152,6 +221,11 @@ def chat(http_request: Request, request: ChatRequest) -> ChatResponse:
     if cacheable:
         cached = get_cached_answer(request.message, user["role"], "hybrid", True)
         if cached is not None:
+            try:
+                # Module 29: cache menyimpan JSON (reply + tool + sumber), bukan cuma teks
+                payload = json.loads(cached)
+            except ValueError:
+                payload = {"reply": cached}  # entri lama (teks polos) dari Module 28
             # Cache hit tetap dicatat audit: pertanyaannya tetap terjadi (keputusan sadar)
             log_audit(
                 user_id=user["user_id"],
@@ -160,7 +234,13 @@ def chat(http_request: Request, request: ChatRequest) -> ChatResponse:
                 tool_dipanggil="cache",
                 akses_diizinkan=True,
             )
-            return ChatResponse(reply=cached, tool_used="cache")
+            return ChatResponse(
+                reply=payload.get("reply", ""),
+                tool_used="cache",
+                sources=payload.get("sources", []),
+                blocked=payload.get("blocked", False),
+                source_tool=payload.get("tool_used"),
+            )
 
     trace = langfuse_client.trace(
         name="chat_agent",
@@ -216,9 +296,17 @@ def chat(http_request: Request, request: ChatRequest) -> ChatResponse:
             akses_diizinkan=True,
         )
 
+    tool_used, sources, blocked = summarize_called_tools(called_tools)
+
     if cacheable:
-        set_cached_answer(request.message, user["role"], "hybrid", True, reply)
-    return ChatResponse(reply=reply)
+        set_cached_answer(
+            request.message,
+            user["role"],
+            "hybrid",
+            True,
+            json.dumps({"reply": reply, "tool_used": tool_used, "sources": sources, "blocked": blocked}),
+        )
+    return ChatResponse(reply=reply, tool_used=tool_used, sources=sources, blocked=blocked)
 
 
 def traced_chat_stream(trace, ollama_messages: list[dict]):
@@ -268,6 +356,7 @@ def chat_stream(http_request: Request, request: ChatStreamRequest) -> StreamingR
         },
     )
 
+    retrieval_status = "off"
     if request.use_rag:
         retrieval_span = trace.span(
             name="retrieval",
@@ -308,8 +397,10 @@ def chat_stream(http_request: Request, request: ChatStreamRequest) -> StreamingR
                 )
             else:
                 results = candidates
+            retrieval_status = "ok" if results else "empty"
         except httpx.HTTPError as exc:
             results = []
+            retrieval_status = "error"
             retrieval_span.end(level="ERROR", status_message=f"retrieval_failed: {exc}")
             # Trace v2 tidak punya field level dan output-nya nanti ditimpa reply di
             # traced_chat_stream(); tag inilah yang membuat trace gagal bisa difilter di UI.
@@ -334,8 +425,17 @@ def chat_stream(http_request: Request, request: ChatStreamRequest) -> StreamingR
     ollama_messages += [{"role": m.role, "content": m.content} for m in recent[:-1]]
     ollama_messages.append({"role": "user", "content": grounded_content})
 
+    # Module 29: nama file sumber dikirim lewat header, karena retrieval selesai SEBELUM
+    # token pertama; body tetap teks polos (tidak perlu protokol pembingkai di stream).
+    sources = list(dict.fromkeys(r.get("metadata", {}).get("source", "(tanpa nama)") for r in results))
     return StreamingResponse(
-        traced_chat_stream(trace, ollama_messages), media_type="text/plain"
+        traced_chat_stream(trace, ollama_messages),
+        media_type="text/plain",
+        headers={
+            "X-Sources": quote(json.dumps(sources)),
+            "X-Retrieval": retrieval_status,
+            "Cache-Control": "no-store",
+        },
     )
 
 
@@ -355,24 +455,58 @@ def upload_page(request: Request):
     return templates.TemplateResponse(
         request,
         "upload.html",
-        {"message": None, "documents": list_knowledge_base_documents(), "user": user},
+        {"message": None, "user": user, **describe_knowledge_base_documents()},
     )
+
+
+@app.get("/upload/documents")
+def upload_documents_json(request: Request):
+    if not get_current_user(request):
+        return JSONResponse({"detail": "Belum login"}, status_code=401)
+    return describe_knowledge_base_documents()
+
+
+@app.get("/upload/status/{job_id}")
+def upload_status(request: Request, job_id: str):
+    """Status job ingest (Module 28) untuk progres di halaman Knowledge Base."""
+    if not get_current_user(request):
+        return JSONResponse({"detail": "Belum login"}, status_code=401)
+    try:
+        job = Job.fetch(job_id, connection=redis_conn)
+    except NoSuchJobError:
+        return JSONResponse({"status": "unknown"}, status_code=404)
+    except RedisError:
+        return JSONResponse({"status": "unavailable"}, status_code=503)
+
+    status = job.get_status(refresh=True)
+    body = {"status": getattr(status, "value", str(status))}
+    if body["status"] == "finished":
+        result = job.return_value() or {}
+        body["chunks"] = result.get("chunks")
+    elif body["status"] == "failed":
+        lines = (job.exc_info or "").strip().splitlines()
+        body["error"] = lines[-1] if lines else "Job gagal"
+    return body
 
 
 @app.post("/upload", response_class=HTMLResponse)
 def upload_document(request: Request, file: UploadFile = File(...)):
     user = get_current_user(request)
     if not user:
+        if wants_json(request):
+            return JSONResponse({"detail": "Belum login"}, status_code=401)
         return RedirectResponse("/login", status_code=303)
     check_rate_limit(request, bucket="upload", max_requests=5)
     # basename(): cegah nama file berisi path (mis. "../../x") keluar dari folder knowledge base
     filename = os.path.basename(file.filename or "")
     if not filename.endswith(SUPPORTED_EXTENSIONS):
         message = f"Format '{filename}' tidak didukung. Gunakan salah satu: .md, .txt, .pdf"
+        if wants_json(request):
+            return JSONResponse({"detail": message}, status_code=400)
         return templates.TemplateResponse(
             request,
             "upload.html",
-            {"message": message, "documents": list_knowledge_base_documents(), "user": user},
+            {"message": message, "user": user, **describe_knowledge_base_documents()},
             status_code=400,
         )
 
@@ -383,8 +517,10 @@ def upload_document(request: Request, file: UploadFile = File(...)):
 
     # Module 28: embedding dipindah ke service worker; /upload langsung membalas.
     # Konsekuensinya jumlah chunk belum diketahui saat membalas (lihat log worker).
+    job_id = None
     try:
         job = ingest_queue.enqueue("app.jobs.ingest_document_job", dest_path)
+        job_id = job.id
         message = (
             f"Dokumen '{filename}' berhasil diunggah dan sedang diproses di background "
             f"(job {job.id}). Chunk-nya bisa dicari begitu proses selesai."
@@ -394,10 +530,13 @@ def upload_document(request: Request, file: UploadFile = File(...)):
             f"Dokumen '{filename}' berhasil disimpan, tapi antrian proses (Redis) tidak terjangkau — "
             "jalankan DAG Airflow ingest_documents untuk meng-index-nya."
         )
+    if wants_json(request):
+        # Dipakai upload drag-and-drop (Module 29) untuk memantau progres job
+        return JSONResponse({"message": message, "job_id": job_id, "filename": filename})
     return templates.TemplateResponse(
         request,
         "upload.html",
-        {"message": message, "documents": list_knowledge_base_documents(), "user": user},
+        {"message": message, "user": user, **describe_knowledge_base_documents()},
     )
 
 
@@ -405,7 +544,7 @@ def fetch_pengajuan_kredit() -> list[dict]:
     with get_connection() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
-                "SELECT nasabah_id, nama_nasabah, jumlah_pengajuan, status, tanggal_pengajuan "
+                "SELECT nasabah_id, nama_nasabah, jumlah_pengajuan, status, tanggal_pengajuan, alasan_penolakan "
                 "FROM pengajuan_kredit ORDER BY id DESC"
             )
             return cur.fetchall()
@@ -422,7 +561,11 @@ def fetch_klaim_asuransi() -> list[dict]:
 
 
 def render_data_operasional(
-    request: Request, message: str | None = None, error: str | None = None, status_code: int = 200
+    request: Request,
+    message: str | None = None,
+    error: str | None = None,
+    status_code: int = 200,
+    active_tab: str = "kredit",
 ) -> HTMLResponse:
     return templates.TemplateResponse(
         request,
@@ -433,16 +576,21 @@ def render_data_operasional(
             "pengajuan_kredit": fetch_pengajuan_kredit(),
             "klaim_asuransi": fetch_klaim_asuransi(),
             "user": get_current_user(request),
+            "active_tab": active_tab,
         },
         status_code=status_code,
     )
 
 
 @app.get("/data-operasional", response_class=HTMLResponse)
-def data_operasional_page(request: Request):
+def data_operasional_page(request: Request, tab: str = "kredit"):
     if not get_current_user(request):
         return RedirectResponse("/login", status_code=303)
-    return render_data_operasional(request)
+    # Pesan sukses dari POST sebelumnya (Post/Redirect/Get: refresh tidak mengirim ulang form)
+    message = request.session.pop("flash", None)
+    return render_data_operasional(
+        request, message=message, active_tab="klaim" if tab == "klaim" else "kredit"
+    )
 
 
 @app.post("/data-operasional/pengajuan-kredit", response_class=HTMLResponse)
@@ -472,12 +620,14 @@ def add_pengajuan_kredit(
     except psycopg.Error as exc:
         # Mis. status di luar CHECK atau ID lebih dari 10 karakter: tampilkan, jangan 500
         return render_data_operasional(
-            request, error=f"Gagal menyimpan pengajuan kredit: {exc.diag.message_primary or exc}", status_code=400
+            request,
+            error=f"Gagal menyimpan pengajuan kredit: {exc.diag.message_primary or exc}",
+            status_code=400,
+            active_tab="kredit",
         )
 
-    return render_data_operasional(
-        request, message=f"Pengajuan kredit untuk nasabah '{nasabah_id}' berhasil ditambahkan."
-    )
+    request.session["flash"] = f"Pengajuan kredit untuk nasabah '{nasabah_id}' berhasil ditambahkan."
+    return RedirectResponse("/data-operasional?tab=kredit", status_code=303)
 
 
 @app.post("/data-operasional/klaim-asuransi", response_class=HTMLResponse)
@@ -506,9 +656,11 @@ def add_klaim_asuransi(
         invalidate_answer_cache()  # jawaban data operasional di cache jadi basi
     except psycopg.Error as exc:
         return render_data_operasional(
-            request, error=f"Gagal menyimpan klaim asuransi: {exc.diag.message_primary or exc}", status_code=400
+            request,
+            error=f"Gagal menyimpan klaim asuransi: {exc.diag.message_primary or exc}",
+            status_code=400,
+            active_tab="klaim",
         )
 
-    return render_data_operasional(
-        request, message=f"Klaim asuransi untuk nasabah '{nasabah_id}' berhasil ditambahkan."
-    )
+    request.session["flash"] = f"Klaim asuransi untuk nasabah '{nasabah_id}' berhasil ditambahkan."
+    return RedirectResponse("/data-operasional?tab=klaim", status_code=303)

@@ -1,34 +1,79 @@
-<!-- app/templates/upload.html -->
-<!DOCTYPE html>
-<html lang="id">
-<head>
-    <meta charset="UTF-8">
-    <title>TEDDY — Knowledge Base</title>
-    <link rel="stylesheet" href="/static/style.css">
-</head>
-<body>
-    <div class="container">
-        <h1>Knowledge Base</h1>
-        <nav><a href="/">Chat</a> | <a href="/upload">Knowledge Base</a> | <a href="/data-operasional">Data Operasional</a></nav>
-        {% if user %}<div class="user-banner">Masuk sebagai <b>{{ user.nama }}</b> [{{ user.role_label }}] · <a href="/logout">Logout</a></div>{% endif %}
+<!-- app/templates/upload.html — Module 29: Knowledge Base (upload drag & drop + progres job worker) -->
+{% extends "base.html" %}
+{% set active_page = "kb" %}
+{% block title %}BUNTED — Knowledge Base{% endblock %}
+
+{% block topbar %}
+<div>
+    <h1>Knowledge Base</h1>
+    <div class="subtitle">Dokumen yang dibaca BUNTED saat menjawab</div>
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="page">
+    <div class="page-inner">
         {% if message %}
-        <p class="success">{{ message }}</p>
+        <div class="alert alert-success" role="status" style="margin-bottom:16px">{{ message }}</div>
         {% endif %}
-        <form action="/upload" method="post" enctype="multipart/form-data">
-            <input type="file" name="file" accept=".md,.txt,.pdf" required>
-            <button type="submit">Upload</button>
+
+        <div class="stats">
+            <div class="card stat">
+                <div class="stat-label">Dokumen</div>
+                <div class="stat-value" id="statDocs">{{ documents | length }}</div>
+            </div>
+            <div class="card stat">
+                <div class="stat-label">Chunk ter-index</div>
+                <div class="stat-value" id="statChunks">{{ total_chunks }}</div>
+            </div>
+            <div class="card stat">
+                <div class="stat-label">Index pencarian</div>
+                <div class="stat-value" id="statIndex">
+                    {% if index_online %}<span class="pill pill-green">Online</span>{% else %}<span class="pill pill-red">Offline</span>{% endif %}
+                </div>
+            </div>
+        </div>
+
+        <form class="dropzone" id="dropzone" action="/upload" method="post" enctype="multipart/form-data">
+            <input type="file" name="file" id="fileInput" accept=".md,.txt,.pdf" multiple aria-label="Pilih dokumen untuk diunggah">
+            <span class="dz-icon"><svg class="icon"><use href="#i-upload"/></svg></span>
+            <span class="dz-title">Tarik &amp; lepas dokumen di sini</span>
+            <span class="hint">atau klik untuk memilih · .md, .txt, .pdf · maks 5 unggahan per menit</span>
+            <noscript><button type="submit" class="btn btn-primary" style="position:relative">Unggah</button></noscript>
         </form>
-        <p class="hint">Format yang didukung: .md, .txt, .pdf</p>
-        <h2>Dokumen di Knowledge Base</h2>
-        {% if documents %}
-        <ul class="doc-list">
+        <div class="upload-queue" id="uploadQueue" aria-live="polite"></div>
+
+        <div class="section-title">
+            <h3>Dokumen di knowledge base</h3>
+            <div class="search-box">
+                <svg class="icon"><use href="#i-search"/></svg>
+                <input type="search" class="input" id="docSearch" placeholder="Cari nama dokumen…" aria-label="Cari nama dokumen">
+            </div>
+        </div>
+        <div class="doc-grid" id="docGrid">
             {% for doc in documents %}
-            <li>{{ doc }}</li>
+            <div class="card doc-card" data-name="{{ doc.name }}">
+                <span class="file-icon {{ doc.ext }}">{{ doc.ext }}</span>
+                <div class="file-meta">
+                    <div class="file-name">{{ doc.name }}</div>
+                    <div class="file-sub">{{ doc.size_kb }} KB</div>
+                </div>
+                {% if doc.chunks is none %}
+                <span class="pill">index offline</span>
+                {% elif doc.chunks == 0 %}
+                <span class="pill pill-amber">belum ter-index</span>
+                {% else %}
+                <span class="pill pill-green">{{ doc.chunks }} chunk</span>
+                {% endif %}
+            </div>
+            {% else %}
+            <p class="hint">Belum ada dokumen di knowledge base.</p>
             {% endfor %}
-        </ul>
-        {% else %}
-        <p class="hint">Belum ada dokumen di knowledge base.</p>
-        {% endif %}
+        </div>
     </div>
-</body>
-</html>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/upload.js?v=29d"></script>
+{% endblock %}

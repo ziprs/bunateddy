@@ -1,89 +1,159 @@
-<!-- app/templates/data_operasional.html -->
-<!DOCTYPE html>
-<html lang="id">
-<head>
-    <meta charset="UTF-8">
-    <title>TEDDY — Data Operasional</title>
-    <link rel="stylesheet" href="/static/style.css">
-</head>
-<body>
-    <div class="container">
-        <h1>Data Operasional</h1>
-        <nav><a href="/">Chat</a> | <a href="/upload">Knowledge Base</a> | <a href="/data-operasional">Data Operasional</a></nav>
-        {% if user %}<div class="user-banner">Masuk sebagai <b>{{ user.nama }}</b> [{{ user.role_label }}] · <a href="/logout">Logout</a></div>{% endif %}
-        {% if message %}<p class="success">{{ message }}</p>{% endif %}
-        {% if error %}<p class="error">{{ error }}</p>{% endif %}
+<!-- app/templates/data_operasional.html — Module 29: tab, statistik, filter, status berwarna -->
+{% extends "base.html" %}
+{% set active_page = "data" %}
+{% block title %}BUNTED — Data Operasional{% endblock %}
 
-        <h2>Tambah Pengajuan Kredit</h2>
-        <form action="/data-operasional/pengajuan-kredit" method="post">
-            <input type="text" name="nasabah_id" placeholder="ID Nasabah (mis. N-00512)" maxlength="10" required>
-            <input type="text" name="nama_nasabah" placeholder="Nama Nasabah" maxlength="100" required>
-            <input type="number" name="jumlah_pengajuan" placeholder="Jumlah Pengajuan (Rp)" step="1" min="0" required>
-            <select name="status" required>
-                <option value="pending">pending</option>
-                <option value="disetujui">disetujui</option>
-                <option value="ditolak">ditolak</option>
-                <option value="pencairan">pencairan</option>
-            </select>
-            <input type="date" name="tanggal_pengajuan" required>
-            <input type="text" name="alasan_penolakan" placeholder="Alasan penolakan (opsional)">
-            <button type="submit">Tambah Pengajuan Kredit</button>
-        </form>
-
-        <h2>Daftar Pengajuan Kredit</h2>
-        {% if pengajuan_kredit %}
-        <table class="data-table">
-            <thead><tr><th>ID Nasabah</th><th>Nama</th><th>Jumlah</th><th>Status</th><th>Tanggal</th></tr></thead>
-            <tbody>
-                {% for row in pengajuan_kredit %}
-                <tr>
-                    <td>{{ row.nasabah_id }}</td>
-                    <td>{{ row.nama_nasabah }}</td>
-                    <td>{{ "{:,.0f}".format(row.jumlah_pengajuan) }}</td>
-                    <td>{{ row.status }}</td>
-                    <td>{{ row.tanggal_pengajuan }}</td>
-                </tr>
-                {% endfor %}
-            </tbody>
-        </table>
-        {% else %}<p class="hint">Belum ada data pengajuan kredit.</p>{% endif %}
-
-        <hr>
-
-        <h2>Tambah Klaim Asuransi</h2>
-        <form action="/data-operasional/klaim-asuransi" method="post">
-            <input type="text" name="nasabah_id" placeholder="ID Nasabah (mis. N-00512)" maxlength="10" required>
-            <input type="text" name="nama_nasabah" placeholder="Nama Nasabah" maxlength="100" required>
-            <input type="text" name="jenis_klaim" placeholder="Jenis Klaim (mis. kesehatan, kendaraan)" maxlength="50" required>
-            <input type="number" name="jumlah_klaim" placeholder="Jumlah Klaim (Rp)" step="1" min="0" required>
-            <select name="status" required>
-                <option value="pending">pending</option>
-                <option value="diproses">diproses</option>
-                <option value="disetujui">disetujui</option>
-                <option value="ditolak">ditolak</option>
-            </select>
-            <input type="date" name="tanggal_klaim" required>
-            <button type="submit">Tambah Klaim Asuransi</button>
-        </form>
-
-        <h2>Daftar Klaim Asuransi</h2>
-        {% if klaim_asuransi %}
-        <table class="data-table">
-            <thead><tr><th>ID Nasabah</th><th>Nama</th><th>Jenis</th><th>Jumlah</th><th>Status</th><th>Tanggal</th></tr></thead>
-            <tbody>
-                {% for row in klaim_asuransi %}
-                <tr>
-                    <td>{{ row.nasabah_id }}</td>
-                    <td>{{ row.nama_nasabah }}</td>
-                    <td>{{ row.jenis_klaim }}</td>
-                    <td>{{ "{:,.0f}".format(row.jumlah_klaim) }}</td>
-                    <td>{{ row.status }}</td>
-                    <td>{{ row.tanggal_klaim }}</td>
-                </tr>
-                {% endfor %}
-            </tbody>
-        </table>
-        {% else %}<p class="hint">Belum ada data klaim asuransi.</p>{% endif %}
+{% set BULAN = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'] %}
+{% set STATUS_PILL = {'pending': 'pill-amber', 'disetujui': 'pill-green', 'ditolak': 'pill-red', 'pencairan': 'pill-blue', 'diproses': 'pill-violet'} %}
+{% macro rupiah(x) %}Rp {{ "{:,.0f}".format(x) | replace(",", ".") }}{% endmacro %}
+{% macro tanggal(d) %}{{ d.day }} {{ BULAN[d.month - 1] }} {{ d.year }}{% endmacro %}
+{% macro status_pill(s) %}<span class="pill {{ STATUS_PILL.get(s, '') }}">{{ s }}</span>{% endmacro %}
+{% macro stat(label, value, extra='', cls='') %}
+<div class="card stat"><div class="stat-label">{{ label }}</div><div class="stat-value {{ cls }}">{{ value }}{% if extra %} <small>{{ extra }}</small>{% endif %}</div></div>
+{% endmacro %}
+{% macro filters(table, statuses) %}
+<div class="toolbar">
+    <div class="search-box">
+        <svg class="icon"><use href="#i-search"/></svg>
+        <input type="search" class="input" data-search="{{ table }}" placeholder="Cari ID atau nama nasabah…" aria-label="Cari ID atau nama nasabah">
     </div>
-</body>
-</html>
+    <div class="chip-filter" data-filter="{{ table }}" role="group" aria-label="Filter status">
+        <button type="button" data-status="" aria-pressed="true">Semua</button>
+        {% for s in statuses %}<button type="button" data-status="{{ s }}" aria-pressed="false">{{ s }}</button>{% endfor %}
+    </div>
+</div>
+{% endmacro %}
+
+{% block topbar %}
+<div>
+    <h1>Data Operasional</h1>
+    <div class="subtitle">Pengajuan kredit &amp; klaim asuransi nasabah (data fiktif)</div>
+</div>
+{% endblock %}
+
+{% block content %}
+{% set kredit = pengajuan_kredit %}
+{% set klaim = klaim_asuransi %}
+<div class="page">
+    <div class="page-inner">
+        {% if message %}<div class="alert alert-success" role="status" style="margin-bottom:16px" data-flash>{{ message }}</div>{% endif %}
+        {% if error %}<div class="alert alert-error" role="alert" style="margin-bottom:16px"><svg class="icon"><use href="#i-alert"/></svg>{{ error }}</div>{% endif %}
+
+        <nav class="tabs" role="tablist" aria-label="Jenis data">
+            <a class="tab" role="tab" href="?tab=kredit" data-tab="kredit" aria-selected="{{ 'true' if active_tab == 'kredit' else 'false' }}">
+                Pengajuan Kredit <span class="count">{{ kredit | length }}</span>
+            </a>
+            <a class="tab" role="tab" href="?tab=klaim" data-tab="klaim" aria-selected="{{ 'true' if active_tab == 'klaim' else 'false' }}">
+                Klaim Asuransi <span class="count">{{ klaim | length }}</span>
+            </a>
+        </nav>
+
+        <!-- ================= Pengajuan kredit ================= -->
+        <section id="panel-kredit" role="tabpanel" {% if active_tab != 'kredit' %}hidden{% endif %}>
+            <div class="stats">
+                {{ stat('Total nilai pengajuan', rupiah(kredit | sum(attribute='jumlah_pengajuan')), '', 'money') }}
+                {{ stat('Pending', kredit | selectattr('status', 'equalto', 'pending') | list | length, 'pengajuan') }}
+                {{ stat('Disetujui', kredit | selectattr('status', 'equalto', 'disetujui') | list | length, 'pengajuan') }}
+                {{ stat('Ditolak', kredit | selectattr('status', 'equalto', 'ditolak') | list | length, 'pengajuan') }}
+                {{ stat('Pencairan', kredit | selectattr('status', 'equalto', 'pencairan') | list | length, 'pengajuan') }}
+            </div>
+
+            <details class="card form-panel" {% if error and active_tab == 'kredit' %}open{% endif %}>
+                <summary><svg class="icon"><use href="#i-plus"/></svg>Tambah pengajuan kredit<svg class="icon chev"><use href="#i-chevron"/></svg></summary>
+                <form class="form-grid" action="/data-operasional/pengajuan-kredit" method="post">
+                    <div class="field"><label for="k-id">ID nasabah</label><input id="k-id" type="text" name="nasabah_id" placeholder="N-00512" maxlength="10" required></div>
+                    <div class="field"><label for="k-nama">Nama nasabah</label><input id="k-nama" type="text" name="nama_nasabah" maxlength="100" required></div>
+                    <div class="field"><label for="k-jumlah">Jumlah pengajuan (Rp)</label><input id="k-jumlah" type="number" name="jumlah_pengajuan" step="1" min="0" required></div>
+                    <div class="field"><label for="k-status">Status</label>
+                        <select id="k-status" name="status" required data-reason-toggle="k-alasan-field">
+                            <option value="pending">pending</option>
+                            <option value="disetujui">disetujui</option>
+                            <option value="ditolak">ditolak</option>
+                            <option value="pencairan">pencairan</option>
+                        </select>
+                    </div>
+                    <div class="field"><label for="k-tgl">Tanggal pengajuan</label><input id="k-tgl" type="date" name="tanggal_pengajuan" required data-default-today></div>
+                    <div class="field" id="k-alasan-field"><label for="k-alasan">Alasan penolakan</label><input id="k-alasan" type="text" name="alasan_penolakan" placeholder="Wajib diisi bila ditolak"></div>
+                    <div class="form-actions"><button type="submit" class="btn btn-primary">Simpan pengajuan</button></div>
+                </form>
+            </details>
+
+            {{ filters('kredit', ['pending', 'disetujui', 'ditolak', 'pencairan']) }}
+            <div class="card table-wrap">
+                <table class="data-table" data-table="kredit">
+                    <thead><tr><th>ID nasabah</th><th>Nama</th><th class="num">Jumlah</th><th>Status</th><th>Tanggal</th><th>Alasan penolakan</th></tr></thead>
+                    <tbody>
+                        {% for row in kredit %}
+                        <tr data-status="{{ row.status }}" data-text="{{ row.nasabah_id }} {{ row.nama_nasabah }}">
+                            <td class="id">{{ row.nasabah_id }}</td>
+                            <td>{{ row.nama_nasabah }}</td>
+                            <td class="num">{{ rupiah(row.jumlah_pengajuan) }}</td>
+                            <td>{{ status_pill(row.status) }}</td>
+                            <td class="date">{{ tanggal(row.tanggal_pengajuan) }}</td>
+                            <td class="reason">{{ row.alasan_penolakan or '—' }}</td>
+                        </tr>
+                        {% endfor %}
+                        <tr class="empty-row" {% if kredit %}hidden{% endif %}><td colspan="6">Tidak ada pengajuan yang cocok.</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- ================= Klaim asuransi ================= -->
+        <section id="panel-klaim" role="tabpanel" {% if active_tab != 'klaim' %}hidden{% endif %}>
+            <div class="stats">
+                {{ stat('Total nilai klaim', rupiah(klaim | sum(attribute='jumlah_klaim')), '', 'money') }}
+                {{ stat('Pending', klaim | selectattr('status', 'equalto', 'pending') | list | length, 'klaim') }}
+                {{ stat('Diproses', klaim | selectattr('status', 'equalto', 'diproses') | list | length, 'klaim') }}
+                {{ stat('Disetujui', klaim | selectattr('status', 'equalto', 'disetujui') | list | length, 'klaim') }}
+                {{ stat('Ditolak', klaim | selectattr('status', 'equalto', 'ditolak') | list | length, 'klaim') }}
+            </div>
+
+            <details class="card form-panel" {% if error and active_tab == 'klaim' %}open{% endif %}>
+                <summary><svg class="icon"><use href="#i-plus"/></svg>Tambah klaim asuransi<svg class="icon chev"><use href="#i-chevron"/></svg></summary>
+                <form class="form-grid" action="/data-operasional/klaim-asuransi" method="post">
+                    <div class="field"><label for="c-id">ID nasabah</label><input id="c-id" type="text" name="nasabah_id" placeholder="N-00512" maxlength="10" required></div>
+                    <div class="field"><label for="c-nama">Nama nasabah</label><input id="c-nama" type="text" name="nama_nasabah" maxlength="100" required></div>
+                    <div class="field"><label for="c-jenis">Jenis klaim</label><input id="c-jenis" type="text" name="jenis_klaim" placeholder="kesehatan, kendaraan, …" maxlength="50" required list="jenis-klaim"></div>
+                    <datalist id="jenis-klaim"><option value="kesehatan"><option value="kendaraan"><option value="jiwa"><option value="properti"></datalist>
+                    <div class="field"><label for="c-jumlah">Jumlah klaim (Rp)</label><input id="c-jumlah" type="number" name="jumlah_klaim" step="1" min="0" required></div>
+                    <div class="field"><label for="c-status">Status</label>
+                        <select id="c-status" name="status" required>
+                            <option value="pending">pending</option>
+                            <option value="diproses">diproses</option>
+                            <option value="disetujui">disetujui</option>
+                            <option value="ditolak">ditolak</option>
+                        </select>
+                    </div>
+                    <div class="field"><label for="c-tgl">Tanggal klaim</label><input id="c-tgl" type="date" name="tanggal_klaim" required data-default-today></div>
+                    <div class="form-actions"><button type="submit" class="btn btn-primary">Simpan klaim</button></div>
+                </form>
+            </details>
+
+            {{ filters('klaim', ['pending', 'diproses', 'disetujui', 'ditolak']) }}
+            <div class="card table-wrap">
+                <table class="data-table" data-table="klaim">
+                    <thead><tr><th>ID nasabah</th><th>Nama</th><th>Jenis</th><th class="num">Jumlah</th><th>Status</th><th>Tanggal</th></tr></thead>
+                    <tbody>
+                        {% for row in klaim %}
+                        <tr data-status="{{ row.status }}" data-text="{{ row.nasabah_id }} {{ row.nama_nasabah }} {{ row.jenis_klaim }}">
+                            <td class="id">{{ row.nasabah_id }}</td>
+                            <td>{{ row.nama_nasabah }}</td>
+                            <td>{{ row.jenis_klaim }}</td>
+                            <td class="num">{{ rupiah(row.jumlah_klaim) }}</td>
+                            <td>{{ status_pill(row.status) }}</td>
+                            <td class="date">{{ tanggal(row.tanggal_klaim) }}</td>
+                        </tr>
+                        {% endfor %}
+                        <tr class="empty-row" {% if klaim %}hidden{% endif %}><td colspan="6">Tidak ada klaim yang cocok.</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/data.js?v=29d"></script>
+{% endblock %}

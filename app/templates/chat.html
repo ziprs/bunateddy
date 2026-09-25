@@ -1,159 +1,98 @@
-<!DOCTYPE html>
-<html lang="id">
-<head>
-    <meta charset="UTF-8">
-    <title>BUNTED — Chat</title>
-    <link rel="stylesheet" href="/static/style.css">
-</head>
-<body>
-    <div class="container">
-        <h1>BUNTED — Buna Teddy Assistant</h1>
-        <nav><a href="/">Chat</a> | <a href="/upload">Knowledge Base</a> | <a href="/data-operasional">Data Operasional</a></nav>
-        {% if user %}<div class="user-banner">Masuk sebagai <b>{{ user.nama }}</b> [{{ user.role_label }}] · <a href="/logout">Logout</a></div>{% endif %}
-        <div class="chat-meta">
-            <span id="message-count">0 pesan</span>
-            <span id="windowing-note" hidden>— windowing aktif, hanya 10 pesan terakhir dikirim ke BUNTED</span>
-            <button id="reset-btn" type="button">Mulai percakapan baru</button>
-        </div>
-        <div id="history"></div>
-        <form id="chat-form">
-            <input type="text" id="message" placeholder="Tanya BUNTED seputar SOP..." required>
-            <button type="submit">Kirim</button>
-        </form>
-        <label class="rag-toggle">
+<!-- app/templates/chat.html — Module 29: chat immersive (mode Agent / Chat RAG streaming) -->
+{% extends "base.html" %}
+{% set active_page = "chat" %}
+{% block title %}BUNTED — Chat{% endblock %}
+{% block main_class %}chat-main{% endblock %}
+
+{% block sidebar_top %}
+<button type="button" class="btn btn-block" id="reset-btn">
+    <svg class="icon"><use href="#i-plus"/></svg>Percakapan baru
+</button>
+{% endblock %}
+
+{% block sidebar_extra %}
+<section class="sidebar-section" aria-labelledby="modeLabel">
+    <div class="sidebar-label" id="modeLabel">Mode jawaban</div>
+    <div class="segmented" role="radiogroup" aria-labelledby="modeLabel">
+        <input type="radio" name="mode" id="modeAgent" value="agent" checked>
+        <label for="modeAgent"><svg class="icon"><use href="#i-cpu"/></svg>Agent</label>
+        <input type="radio" name="mode" id="modeStream" value="stream">
+        <label for="modeStream"><svg class="icon"><use href="#i-activity"/></svg>Chat RAG</label>
+    </div>
+    <p class="settings-note" id="modeNote"></p>
+
+    <!-- Kontrol retrieval Module 14-20: tetap ada, hanya berlaku di mode Chat RAG -->
+    <div class="settings-group" id="retrievalGroup">
+        <label class="switch">
+            <span>Cari di dokumen (RAG)<small>Jawab dari knowledge base</small></span>
             <input type="checkbox" id="useRagToggle" checked>
-            Pakai RAG (cari dari dokumen)
         </label>
-        <fieldset class="search-method-select">
-            <legend>Metode pencarian (centang keduanya = Hybrid):</legend>
-            <label><input type="checkbox" id="bm25Toggle" checked> BM25 (kata kunci)</label>
-            <label><input type="checkbox" id="vectorToggle" checked> Vector (makna)</label>
-        </fieldset>
-        <label class="rerank-toggle">
+        <div class="field-label" id="methodLabel">Metode pencarian</div>
+        <div class="segmented" role="radiogroup" aria-labelledby="methodLabel">
+            <input type="radio" name="searchMethod" id="smHybrid" value="hybrid" checked>
+            <label for="smHybrid" title="BM25 + vector digabung (RRF)">Hybrid</label>
+            <input type="radio" name="searchMethod" id="smBm25" value="bm25">
+            <label for="smBm25" title="Pencocokan kata kunci">BM25</label>
+            <input type="radio" name="searchMethod" id="smVector" value="vector">
+            <label for="smVector" title="Kemiripan makna (embedding)">Vector</label>
+        </div>
+        <label class="switch">
+            <span>Rerank hasil<small>Cross-encoder bge-reranker</small></span>
             <input type="checkbox" id="useRerankingToggle" checked>
-            Rerank hasil (cross-encoder)
-        </label>
-        <label class="agent-toggle">
-            <input type="checkbox" id="agentModeToggle">
-            Pakai Agent (RAG + SQL tool)
         </label>
     </div>
-    <script>
-        const form = document.getElementById("chat-form");
-        const history = document.getElementById("history");
-        const input = document.getElementById("message");
-        const submitBtn = form.querySelector("button[type=submit]");
+</section>
+{% endblock %}
 
-        let conversation = [];
+{% block topbar %}
+<div>
+    <h1>Chat</h1>
+    <div class="subtitle" id="chatSubtitle">Percakapan baru</div>
+</div>
+<div class="topbar-spacer"></div>
+<span class="pill pill-green" id="modeChip"></span>
+{% endblock %}
 
-        function escapeHtml(text) {
-            const div = document.createElement("div");
-            div.textContent = text;
-            return div.innerHTML;
-        }
+{% block content %}
+<div class="chat-scroll" id="chatScroll">
+    <div class="chat-column">
+        <section class="welcome" id="welcome">
+            <div class="welcome-orb" aria-hidden="true">B</div>
+            <h2>Halo, {{ user.nama.split()[0] }} 👋</h2>
+            <p>Saya BUNA TEDDY, asisten internal untuk SOP, kebijakan, dan data operasional. Mau tanya apa hari ini?</p>
+            <div class="access-note">
+                <svg class="icon"><use href="#i-shield"/></svg>
+                {% if user.role == 'staff_umum' %}
+                Akses Anda: dokumen SOP &amp; kebijakan. Data nasabah khusus Staff Finance &amp; Supervisor.
+                {% else %}
+                Akses Anda: dokumen SOP &amp; data operasional nasabah.
+                {% endif %}
+            </div>
+            <div class="suggestions" id="suggestions"></div>
+        </section>
+        <div id="history" aria-live="polite"></div>
+    </div>
+</div>
 
-        function updateMeta() {
-            document.getElementById("message-count").textContent = `${conversation.length} pesan`;
-            document.getElementById("windowing-note").hidden = conversation.length <= 8;
-        }
+<button type="button" class="btn scroll-down" id="scrollDown" hidden>
+    <svg class="icon"><use href="#i-arrow-down"/></svg>Terbaru
+</button>
 
-        form.addEventListener("submit", async (e) => {
-            e.preventDefault();
-            const message = input.value;
-            input.value = "";
+<div class="composer-wrap">
+    <form class="composer" id="chat-form">
+        <label for="message" class="sr-only">Pesan untuk BUNTED</label>
+        <textarea id="message" rows="1" placeholder="Tanya BUNTED seputar SOP, kebijakan, atau data…" autocomplete="off"></textarea>
+        <button type="submit" class="send-btn" id="sendBtn" aria-label="Kirim">
+            <svg class="icon"><use href="#i-send"/></svg>
+        </button>
+    </form>
+    <div class="composer-foot">
+        <span>BUNTED bisa keliru — cek badge &amp; sumber dokumennya.</span>
+        <span class="kbd-hint"><kbd>Enter</kbd> kirim · <kbd>Shift</kbd>+<kbd>Enter</kbd> baris baru · <kbd>Esc</kbd> berhenti</span>
+    </div>
+</div>
+{% endblock %}
 
-            conversation.push({ role: "user", content: message });
-            history.innerHTML += `<p class="user"><b>Anda:</b> ${escapeHtml(message)}</p>`;
-            const replyEl = document.createElement("p");
-            replyEl.className = "bunted";
-            replyEl.innerHTML = `<b>BUNTED:</b> <span class="typing">sedang mengetik<i></i><i></i><i></i></span>`;
-            history.appendChild(replyEl);
-            history.scrollTop = history.scrollHeight;
-
-            // Kunci input selama menunggu balasan, cegah kirim ganda.
-            submitBtn.disabled = true;
-            input.disabled = true;
-
-            const useRag = document.getElementById("useRagToggle").checked;
-            const bm25On = document.getElementById("bm25Toggle").checked;
-            const vectorOn = document.getElementById("vectorToggle").checked;
-            let searchMethod = "hybrid";  // keduanya dicentang ATAU keduanya kosong
-            if (bm25On && !vectorOn) searchMethod = "bm25";
-            else if (vectorOn && !bm25On) searchMethod = "vector";
-            const useReranking = document.getElementById("useRerankingToggle").checked;
-            const agentMode = document.getElementById("agentModeToggle").checked;
-
-            try {
-                let fullReply = "";
-
-                if (agentMode) {
-                    // Agent (/chat): tidak streaming, jawaban muncul sekaligus setelah tool selesai.
-                    const agentHistory = conversation.slice(0, -1); // tanpa pesan baru ini
-                    const response = await fetch("/chat", {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ message, history: agentHistory }),
-                    });
-                    if (response.status === 401) { window.location.href = "/login"; return; }
-                    if (!response.ok) throw new Error(`server membalas HTTP ${response.status}`);
-                    const data = await response.json();
-                    fullReply = data.reply;
-                    replyEl.innerHTML = `<b>BUNTED:</b> ${escapeHtml(fullReply)}`;
-                    history.scrollTop = history.scrollHeight;
-                } else {
-                    const response = await fetch("/chat/stream", {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({
-                            messages: conversation,
-                            use_rag: useRag,
-                            search_method: searchMethod,
-                            use_reranking: useReranking,
-                        }),
-                    });
-                    // Sesi habis/belum login: kembali ke halaman login (Module 27).
-                    if (response.status === 401) { window.location.href = "/login"; return; }
-                    if (!response.ok) throw new Error(`server membalas HTTP ${response.status}`);
-
-                    const reader = response.body.getReader();
-                    const decoder = new TextDecoder();
-
-                    while (true) {
-                        const { done, value } = await reader.read();
-                        if (done) break;
-                        // Token pertama otomatis menimpa indikator "sedang mengetik".
-                        fullReply += decoder.decode(value, { stream: true });
-                        replyEl.innerHTML = `<b>BUNTED:</b> ${escapeHtml(fullReply)}`;
-                        history.scrollTop = history.scrollHeight;
-                    }
-                }
-
-                conversation.push({ role: "assistant", content: fullReply });
-                updateMeta();
-            } catch (err) {
-                replyEl.innerHTML = `<b>BUNTED:</b> <span class="error">Gagal memuat balasan: ${escapeHtml(err.message)}</span>`;
-            } finally {
-                submitBtn.disabled = false;
-                input.disabled = false;
-                input.focus();
-            }
-        });
-
-        // Saat mode Agent aktif, retrieval diputuskan agent lewat tool: kontrol lama tidak berlaku.
-        const RETRIEVAL_TOGGLES = ["useRagToggle", "bm25Toggle", "vectorToggle", "useRerankingToggle"];
-
-        document.getElementById("agentModeToggle").addEventListener("change", (e) => {
-            RETRIEVAL_TOGGLES.forEach((id) => {
-                document.getElementById(id).disabled = e.target.checked;
-            });
-        });
-
-        document.getElementById("reset-btn").addEventListener("click", () => {
-            if (!confirm("Mulai percakapan baru? Riwayat saat ini akan hilang.")) return;
-            conversation = [];
-            history.innerHTML = "";
-            updateMeta();
-        });
-    </script>
-</body>
-</html>
+{% block scripts %}
+<script src="/static/js/chat.js?v=29d"></script>
+{% endblock %}

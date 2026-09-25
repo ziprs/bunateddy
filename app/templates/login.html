@@ -1,28 +1,80 @@
-<!-- app/templates/login.html -->
+<!-- app/templates/login.html — Module 27 (login sesi), tampilan Module 29 -->
 <!DOCTYPE html>
 <html lang="id">
 <head>
     <meta charset="UTF-8">
-    <title>BUNTED — Login</title>
-    <link rel="stylesheet" href="/static/style.css">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>BUNTED — Masuk</title>
+    <script>
+        try { const t = localStorage.getItem("bunted-theme"); if (t) document.documentElement.dataset.theme = t; } catch (e) {}
+    </script>
+    <link rel="stylesheet" href="/static/style.css?v=29d">
 </head>
-<body>
-    <div class="container">
-        <h1>BUNTED — Masuk</h1>
+<body class="login-body">
+    {% include "_icons.html" %}
+    <main class="card login-card">
+        <div class="brand">
+            <span class="brand-mark">B</span>
+            <span><span class="brand-name">BUNTED</span><span class="brand-sub">Buna Teddy Assistant</span></span>
+        </div>
+        <h1>Selamat datang</h1>
+        <p class="lead">Masuk untuk bertanya seputar SOP, kebijakan, dan data operasional.</p>
+
+        {% if error %}
+        <div class="alert alert-error" role="alert" style="margin-bottom:14px">
+            <svg class="icon"><use href="#i-alert"/></svg>{{ error }}
+        </div>
+        {% endif %}
+
         <form action="/login" method="post" class="login-form">
-            <label>Username <input type="text" name="username" required autofocus></label>
-            <label>Password <input type="password" name="password" required></label>
-            <button type="submit">Masuk</button>
+            <div class="field">
+                <label for="username">Username</label>
+                <input class="input" type="text" id="username" name="username" autocomplete="username" required autofocus>
+            </div>
+            <div class="field">
+                <label for="password">Password</label>
+                <div class="password-wrap">
+                    <input class="input" type="password" id="password" name="password" autocomplete="current-password" required>
+                    <button type="button" class="icon-btn" id="togglePw" aria-label="Tampilkan password" title="Tampilkan password">
+                        <svg class="icon"><use href="#i-eye"/></svg>
+                    </button>
+                </div>
+            </div>
+            <button type="submit" class="btn btn-primary btn-block">Masuk</button>
         </form>
-        {% if error %}<p class="error">{{ error }}</p>{% endif %}
-        <details class="demo-accounts">
-            <summary>Akun demo (password semua: <code>teddy123</code>)</summary>
-            <ul>
-                <li><code>budi.umum</code> — Staff Umum (hanya dokumen SOP)</li>
-                <li><code>sari.finance</code> — Staff Finance (dokumen + data operasional)</li>
-                <li><code>andi.super</code> — Supervisor (dokumen + data operasional)</li>
-            </ul>
-        </details>
-    </div>
+
+        <div class="demo-title">Akun demo · klik untuk mengisi</div>
+        <div class="demo-list">
+            <button type="button" class="demo-account" data-user="budi.umum">
+                <span class="avatar">BS</span>
+                <span class="who"><b>Budi Santoso</b><span>budi.umum · hanya dokumen SOP</span></span>
+                <span class="pill">Staff Umum</span>
+            </button>
+            <button type="button" class="demo-account" data-user="sari.finance">
+                <span class="avatar">SM</span>
+                <span class="who"><b>Sari Melati</b><span>sari.finance · SOP + data nasabah</span></span>
+                <span class="pill pill-blue">Staff Finance</span>
+            </button>
+            <button type="button" class="demo-account" data-user="andi.super">
+                <span class="avatar">AW</span>
+                <span class="who"><b>Andi Wijaya</b><span>andi.super · SOP + data nasabah</span></span>
+                <span class="pill pill-violet">Supervisor</span>
+            </button>
+        </div>
+        <p class="hint" style="text-align:center;margin:12px 0 0">Password semua akun demo: <code>teddy123</code></p>
+    </main>
+    <script>
+        const pw = document.getElementById("password");
+        document.getElementById("togglePw").addEventListener("click", (e) => {
+            const show = pw.type === "password";
+            pw.type = show ? "text" : "password";
+            e.currentTarget.setAttribute("aria-label", show ? "Sembunyikan password" : "Tampilkan password");
+        });
+        document.querySelectorAll("[data-user]").forEach((b) => b.addEventListener("click", () => {
+            document.getElementById("username").value = b.dataset.user;
+            pw.value = "teddy123"; // akun demo saja (Module 27): password plaintext memang tertulis di halaman ini
+            document.querySelector(".login-form button[type=submit]").focus();
+        }));
+    </script>
 </body>
 </html>

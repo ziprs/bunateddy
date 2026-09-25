@@ -67,8 +67,11 @@ def build_agent(
                     )
                     called.append({"tool": name, "diizinkan": False})
                 elif name == "cari_dokumen_sop":
-                    result = rag_search(args["query"], vector_store, ollama_base_url, reranker=reranker)
-                    called.append({"tool": name, "diizinkan": True})
+                    result, sumber = rag_search(
+                        args["query"], vector_store, ollama_base_url, reranker=reranker
+                    )
+                    # "sumber" ikut mengalir lewat called_tools ke /chat -> lampiran di UI
+                    called.append({"tool": name, "diizinkan": True, "sumber": sumber})
                 elif name == "query_data_operasional":
                     result = query_data_operasional(**args)
                     called.append({"tool": name, "diizinkan": True})

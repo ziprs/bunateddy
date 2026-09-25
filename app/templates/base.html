@@ -1,0 +1,56 @@
+<!-- app/templates/base.html — app shell bersama (Module 29): sidebar, navigasi, kartu user, tema -->
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}BUNTED{% endblock %}</title>
+    <script>
+        // Terapkan tema tersimpan sebelum render supaya tidak berkedip
+        try { const t = localStorage.getItem("bunted-theme"); if (t) document.documentElement.dataset.theme = t; } catch (e) {}
+    </script>
+    <link rel="stylesheet" href="/static/style.css?v=29d">
+</head>
+<body data-user-id="{{ user.user_id }}" data-role="{{ user.role }}" data-nama="{{ user.nama }}">
+    {% include "_icons.html" %}
+    <div class="app" id="app">
+        <aside class="sidebar" id="sidebar" aria-label="Navigasi">
+            <a class="brand" href="/">
+                <span class="brand-mark">B</span>
+                <span><span class="brand-name">BUNTED</span><span class="brand-sub">Buna Teddy Assistant</span></span>
+            </a>
+            {% block sidebar_top %}{% endblock %}
+            <nav class="nav">
+                <a href="/" class="{{ 'active' if active_page == 'chat' }}"><svg class="icon"><use href="#i-chat"/></svg>Chat</a>
+                <a href="/upload" class="{{ 'active' if active_page == 'kb' }}"><svg class="icon"><use href="#i-book"/></svg>Knowledge Base</a>
+                <a href="/data-operasional" class="{{ 'active' if active_page == 'data' }}"><svg class="icon"><use href="#i-database"/></svg>Data Operasional</a>
+            </nav>
+            {% block sidebar_extra %}{% endblock %}
+            <div class="sidebar-spacer"></div>
+            <div class="user-card">
+                <span class="avatar" aria-hidden="true">{{ (user.nama.split() | map('first') | join(''))[:2] | upper }}</span>
+                <div class="user-meta">
+                    <div class="user-name" title="{{ user.nama }} ({{ user.user_id }})">{{ user.nama }}</div>
+                    <span class="pill {{ {'staff_finance': 'pill-blue', 'supervisor': 'pill-violet'}.get(user.role, '') }}">{{ user.role_label }}</span>
+                </div>
+                <button type="button" class="icon-btn" id="themeToggle" aria-label="Ganti tema terang/gelap" title="Ganti tema">
+                    <svg class="icon theme-icon-dark"><use href="#i-sun"/></svg>
+                    <svg class="icon theme-icon-light"><use href="#i-moon"/></svg>
+                </button>
+                <a class="icon-btn" href="/logout" data-logout aria-label="Keluar" title="Keluar"><svg class="icon"><use href="#i-logout"/></svg></a>
+            </div>
+        </aside>
+        <div class="scrim" data-close-nav></div>
+        <main class="main {% block main_class %}{% endblock %}">
+            <header class="topbar">
+                <button type="button" class="icon-btn menu-btn" data-open-nav aria-label="Buka menu"><svg class="icon"><use href="#i-menu"/></svg></button>
+                {% block topbar %}{% endblock %}
+            </header>
+            {% block content %}{% endblock %}
+        </main>
+    </div>
+    <div class="toast-stack" id="toasts" aria-live="polite"></div>
+    <script src="/static/js/app.js?v=29d"></script>
+    {% block scripts %}{% endblock %}
+</body>
+</html>

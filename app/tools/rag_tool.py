@@ -30,7 +30,8 @@ RAG_TOOL_SCHEMA = {
 
 def rag_search(
     query: str, vector_store: VectorStore, ollama_base_url: str, reranker=None
-) -> str:
+) -> tuple[str, list[str]]:
+    """Return (konteks berlabel sumber untuk LLM, daftar nama file sumber unik untuk UI)."""
     try:
         query_embedding = embed_text(query, base_url=ollama_base_url)
         candidates = vector_store.search_hybrid(
@@ -38,10 +39,15 @@ def rag_search(
         )
         results = reranker.rerank(query, candidates, top_k=3) if reranker else candidates[:3]
     except httpx.HTTPError:
-        return "Tidak dapat mengakses knowledge base dokumen saat ini."
+        return "Tidak dapat mengakses knowledge base dokumen saat ini.", []
 
     if not results:
-        return "Tidak ditemukan dokumen relevan di knowledge base untuk pertanyaan ini."
+        return "Tidak ditemukan dokumen relevan di knowledge base untuk pertanyaan ini.", []
 
+    # .get(): dokumen uji lama yang dimasukkan manual bisa tidak punya metadata.source
+    labels = [r.get("metadata", {}).get("source", "(tanpa nama)") for r in results]
+    # dict.fromkeys = dedup yang mempertahankan urutan (tiga chunk bisa dari satu file)
+    sumber = list(dict.fromkeys(labels))
     # Label sumber sama seperti konteks /chat/stream, supaya jawaban agent bisa menyebut sumber
-    return "\n\n".join(f"[{r['metadata']['source']}]\n{r['text']}" for r in results)
+    context = "\n\n".join(f"[{label}]\n{r['text']}" for label, r in zip(labels, results))
+    return context, sumber
